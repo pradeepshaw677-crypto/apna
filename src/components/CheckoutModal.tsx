@@ -339,19 +339,27 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">10-Digit Mobile Number *</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      {userPhone ? '10-Digit Mobile Number *' : '10-Digit Mobile Number (Google account me nahi hai) *'}
+                    </label>
                     <div className="relative">
                       <span className="absolute left-3 top-2.5 text-xs text-slate-400 font-bold">+91</span>
                       <input
                         type="tel"
                         required
+                        inputMode="numeric"
                         maxLength={10}
                         placeholder="9876543210"
                         value={address.phoneNumber}
-                        onChange={(e) => setAddress({ ...address, phoneNumber: e.target.value.replace(/\D/g, '') })}
+                        onChange={(e) => setAddress({ ...address, phoneNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })}
                         className="w-full text-xs p-2.5 pl-11 rounded-xl border border-slate-300 bg-white focus:border-amber-500 outline-none"
                       />
                     </div>
+                    {!userPhone && (
+                      <p className="text-[10px] font-semibold text-amber-700 mt-1">
+                        Number ek baar save hoga, phir kabhi nahi poochega.
+                      </p>
+                    )}
                   </div>
                 </div>
 

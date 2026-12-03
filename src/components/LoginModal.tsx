@@ -176,21 +176,29 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
       return;
     }
 
+    // Switch to the verify screen on the very first tap so the phone step and
+    // the send button disappear instantly, even while the request is in flight.
+    setOtpStep('verify');
+    setResendTimer(45);
+    setAttemptsLeft(3);
     setIsLoading(true);
     try {
       const res = await api.sendWhatsAppOtp(phoneValidation.formatted);
       if (res.success) {
-        setOtpStep('verify');
-        setResendTimer(45);
-        setAttemptsLeft(3);
         const left = typeof res.sendsLeft === 'number' ? res.sendsLeft : Math.max(0, sendsLeft - 1);
         setSendsLeft(left);
         if (left <= 0) {
           setLockSeconds(res.lockSeconds || 600);
           setError('You have used all 3 OTP requests. Please wait for the lock to expire.');
         }
+      } else {
+        setOtpStep('phone');
+        setResendTimer(0);
+        setError('Could not send the OTP. Please try again.');
       }
     } catch (err: any) {
+      setOtpStep('phone');
+      setResendTimer(0);
       if (err?.data?.lockedUntil) {
         setLockSeconds(Math.max(1, Number(err.data.retryAfterSeconds) || 600));
       }
@@ -248,6 +256,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
   const handleResendOtp = async () => {
     if (resendTimer > 0 || isLoading) return;
     setError('');
+    setResendTimer(45);
     setIsLoading(true);
 
     try {
@@ -256,7 +265,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
 
       const res = await api.sendWhatsAppOtp(phoneValidation.formatted);
       if (res.success) {
-        setResendTimer(45);
         setAttemptsLeft(3);
         const left = typeof res.sendsLeft === 'number' ? res.sendsLeft : Math.max(0, sendsLeft - 1);
         setSendsLeft(left);
@@ -266,6 +274,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
         }
       }
     } catch (err: any) {
+      setResendTimer(0);
       if (err?.data?.lockedUntil) {
         setLockSeconds(Math.max(1, Number(err.data.retryAfterSeconds) || 600));
       }

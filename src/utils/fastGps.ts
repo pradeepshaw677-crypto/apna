@@ -31,8 +31,48 @@ interface CachedGpsFix {
 }
 
 let latestGpsFix: CachedGpsFix | null = null;
+let stableFix: CachedGpsFix | null = null;
 let watchId: number | null = null;
 const gpsListeners = new Set<(fix: CachedGpsFix) => void>();
+
+const STABLE_RADIUS_METERS = 60;
+const STABLE_TTL_MS = 10 * 60_000;
+
+function distanceMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const R = 6371000;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const lat1 = (a.lat * Math.PI) / 180;
+  const lat2 = (b.lat * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+/**
+ * GPS hardware jitters by a few metres on every reading, which used to make
+ * the Plus Code flicker between values (6PGG+887 -> 6PGG+68W) on repeated
+ * "current location" taps. Anchor the coordinates until the device actually
+ * moves more than ~60 m so the address and Plus Code stay identical.
+ */
+function stabilizeFix(fix: CachedGpsFix): CachedGpsFix {
+  if (fix.accuracy > 200 && stableFix) return stableFix;
+  if (
+    stableFix &&
+    Date.now() - stableFix.timestamp < STABLE_TTL_MS &&
+    distanceMeters(stableFix, fix) < STABLE_RADIUS_METERS
+  ) {
+    const stabilized: CachedGpsFix = {
+      lat: stableFix.lat,
+      lng: stableFix.lng,
+      accuracy: Math.min(stableFix.accuracy || fix.accuracy, fix.accuracy || stableFix.accuracy),
+      timestamp: Date.now(),
+    };
+    stableFix = stabilized;
+    return stabilized;
+  }
+  stableFix = fix;
+  return fix;
+}
 
 export function subscribeToLiveGps(cb: (fix: CachedGpsFix) => void): () => void {
   gpsListeners.add(cb);
@@ -55,12 +95,12 @@ export function startLiveGpsWatcher(): void {
   try {
     watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        const fix: CachedGpsFix = {
+        const fix = stabilizeFix({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           accuracy: pos.coords.accuracy || 15,
           timestamp: Date.now(),
-        };
+        });
         latestGpsFix = fix;
         try {
           localStorage.setItem(REAL_GPS_STORAGE_KEY, JSON.stringify(fix));
@@ -395,12 +435,12 @@ export async function getFastRealCoordinates(): Promise<{
     pos = await fastAssistedPromise;
   }
 
-  const fix: CachedGpsFix = {
+  const fix = stabilizeFix({
     lat: pos.coords.latitude,
     lng: pos.coords.longitude,
     accuracy: pos.coords.accuracy || 15,
     timestamp: Date.now(),
-  };
+  });
   latestGpsFix = fix;
   try {
     localStorage.setItem(REAL_GPS_STORAGE_KEY, JSON.stringify(fix));

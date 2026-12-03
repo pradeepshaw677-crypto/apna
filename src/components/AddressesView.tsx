@@ -20,6 +20,7 @@ import { DeliveryAddress, UserProfile } from '../types';
 import { getSavedAddressesList, saveAddressesList, saveAddress, getSavedAddress } from '../utils/storage';
 import { LocationPermissionModal } from './LocationPermissionModal';
 import { api } from '../utils/api';
+import { getFastRealCoordinates } from '../utils/fastGps';
 
 interface AddressesViewProps {
   onSelectAddress?: (addr: DeliveryAddress) => void;
@@ -42,6 +43,7 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
   const [isAdding, setIsAdding] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
   const [gpsMessage, setGpsMessage] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const [formData, setFormData] = useState<Partial<DeliveryAddress>>({
     fullName: '',
@@ -90,6 +92,7 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
   }, [currentUser?.id, currentUser?.phone, currentUser?.name]);
 
   const handleLocationConfirmedFromMap = (pin: string, detectedAddr: string, isExpressZone: boolean) => {
+    setFormError(null);
     // Parse address parts or use detected address
     const parts = detectedAddr.split(',').map(s => s.trim());
     const road = parts[1] || parts[0] || 'Main Road';
@@ -150,36 +153,17 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
       setTimeout(() => setGpsMessage(null), 5000);
     };
 
-    const getGPS = (highAccuracy: boolean, timeoutMs: number): Promise<{ latitude: number; longitude: number }> => {
-      return new Promise((resolve, reject) => {
-        if (!navigator.geolocation) {
-          reject(new Error('Geolocation unsupported'));
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(
-          (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
-          (err) => reject(err),
-          { enableHighAccuracy: highAccuracy, timeout: timeoutMs, maximumAge: 30000 }
-        );
-      });
-    };
-
-    if (navigator.geolocation) {
-      try {
-        let coords: { latitude: number; longitude: number };
-        try {
-          coords = await getGPS(true, 7000);
-        } catch {
-          coords = await getGPS(false, 5000);
-        }
-        await applyLiveCoords(coords.latitude, coords.longitude, 'High-Accuracy Device GPS');
+    // Use the shared stabilised GPS fix so repeated taps return the same
+    // coordinates, address and Plus Code instead of jumping state to state.
+    try {
+      const coords = await getFastRealCoordinates();
+      await applyLiveCoords(coords.lat, coords.lng, 'High-Accuracy Device GPS');
+      return;
+    } catch (err: any) {
+      if (err?.code === 1 || String(err?.message || '').includes('permission')) {
+        setGpsMessage('⚠️ Location permission was denied in browser. Please allow in browser settings.');
+        setDetectingGps(false);
         return;
-      } catch (err: any) {
-        if (err?.code === 1) {
-          setGpsMessage('⚠️ Location permission was denied in browser. Please allow in browser settings.');
-          setDetectingGps(false);
-          return;
-        }
       }
     }
 
@@ -198,12 +182,30 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
 
   const handleAddAddress = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.fullName || !formData.streetAddress || !formData.phoneNumber) return;
+    setFormError(null);
+
+    const mobileDigits = String(formData.phoneNumber || '').replace(/\D/g, '');
+    if (!String(formData.fullName || '').trim()) {
+      setFormError('Recipient ka full name daalo.');
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(mobileDigits)) {
+      setFormError('Sahi 10-digit mobile number daalo (6, 7, 8 ya 9 se shuru).');
+      return;
+    }
+    if (!String(formData.streetAddress || '').trim()) {
+      setFormError('House / flat number aur street address daalo.');
+      return;
+    }
+    if (!/^\d{6}$/.test(String(formData.pincode || '').trim())) {
+      setFormError('Sahi 6-digit pincode daalo.');
+      return;
+    }
 
     const newAddr: DeliveryAddress = {
       id: `addr-${Date.now()}`,
       fullName: formData.fullName || '',
-      phoneNumber: formData.phoneNumber || '',
+      phoneNumber: mobileDigits,
       streetAddress: formData.streetAddress || '',
       landmark: formData.landmark || '',
       area: formData.area || 'Baharagora',
@@ -228,6 +230,7 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
       }
     }
     setIsAdding(false);
+    setFormError(null);
     setFormData({
       fullName: '',
       phoneNumber: '',
@@ -286,7 +289,7 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
             )}
 
             <button
-              onClick={() => setIsAdding(true)}
+              onClick={() => { setFormError(null); setIsAdding(true); }}
               className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-slate-950 font-black text-xs flex items-center gap-2 shadow-md shadow-amber-400/20 transition-all cursor-pointer active:scale-95"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
@@ -319,6 +322,19 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
             </button>
           </div>
         </div>
+
+        {currentUser && !currentUser.phone && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 flex items-start gap-2.5 text-amber-900 max-w-lg mx-auto">
+            <Phone className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="text-xs font-black">Mobile number add karna zaroori hai</p>
+              <p className="text-[11px] font-medium leading-relaxed">
+                Aap Google se login ho aur mobile number save nahi hai. Neeche &quot;Add New Address&quot; me
+                10-digit number daalo — ek baar save hone ke baad dobara nahi poochega.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Add Address Form Modal Card */}
         {isAdding && (
@@ -382,16 +398,26 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
               </div>
 
               <div>
-                <label className="text-slate-700 block mb-1">10-Digit Mobile Phone *</label>
+                <label className="text-slate-700 block mb-1">
+                  {currentUser && !currentUser.phone
+                    ? '10-Digit Mobile Phone (Google account me nahi mila) *'
+                    : '10-Digit Mobile Phone *'}
+                </label>
                 <input
                   type="tel"
                   required
+                  inputMode="numeric"
                   maxLength={10}
                   placeholder="e.g. 9876543210"
                   value={formData.phoneNumber}
                   onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })}
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl outline-none focus:border-amber-500 font-medium"
                 />
+                {currentUser && !currentUser.phone && (
+                  <p className="text-[10px] font-semibold text-amber-700 mt-1">
+                    Ye number sirf delivery updates ke liye save hoga — dobara nahi poocha jayega.
+                  </p>
+                )}
               </div>
 
               <div className="sm:col-span-2">
@@ -479,6 +505,12 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
                 </div>
               </div>
 
+              {formError && (
+                <div className="sm:col-span-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">
+                  {formError}
+                </div>
+              )}
+
               <div className="sm:col-span-2 pt-2 flex gap-3">
                 <button
                   type="submit"
@@ -511,7 +543,7 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
               </p>
             </div>
             <button
-              onClick={() => setIsAdding(true)}
+              onClick={() => { setFormError(null); setIsAdding(true); }}
               className="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 font-black text-xs inline-flex items-center gap-2 shadow-md transition-all active:scale-95 cursor-pointer"
             >
               <Plus className="w-4 h-4" />

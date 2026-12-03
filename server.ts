@@ -879,11 +879,22 @@ app.post(
       return;
     }
 
-    /* 3) 45 second cooldown between codes. */
-    const latest = await client.execute({
-      sql: "SELECT created_at FROM otp_challenges WHERE phone = ? ORDER BY created_at DESC LIMIT 1",
-      args: [cleanPhone],
-    });
+    /* 3) 45 second cooldown + daily caps, fetched in one parallel round trip. */
+    const ipHash = hashForLog(clientIp(req));
+    const [latest, phoneDaily, ipDaily] = await Promise.all([
+      client.execute({
+        sql: "SELECT created_at FROM otp_challenges WHERE phone = ? ORDER BY created_at DESC LIMIT 1",
+        args: [cleanPhone],
+      }),
+      client.execute({
+        sql: "SELECT count(*) AS total FROM otp_send_log WHERE phone = ? AND created_at > ?",
+        args: [cleanPhone, oneDayAgo],
+      }),
+      client.execute({
+        sql: "SELECT count(*) AS total FROM otp_send_log WHERE ip_hash = ? AND created_at > ?",
+        args: [ipHash, oneDayAgo],
+      }),
+    ]);
     if (latest.rows.length > 0) {
       const createdAt = Number(latest.rows[0].created_at);
       const elapsed = Math.floor((now - createdAt) / 1000);
@@ -898,20 +909,11 @@ app.post(
       }
     }
 
-    const phoneDaily = await client.execute({
-      sql: "SELECT count(*) AS total FROM otp_send_log WHERE phone = ? AND created_at > ?",
-      args: [cleanPhone, oneDayAgo],
-    });
     if (Number(phoneDaily.rows[0]?.total || 0) >= 10) {
       res.status(429).json({ error: "Daily verification limit reached for this number. Please try tomorrow." });
       return;
     }
 
-    const ipHash = hashForLog(clientIp(req));
-    const ipDaily = await client.execute({
-      sql: "SELECT count(*) AS total FROM otp_send_log WHERE ip_hash = ? AND created_at > ?",
-      args: [ipHash, oneDayAgo],
-    });
     if (Number(ipDaily.rows[0]?.total || 0) >= 40) {
       res.status(429).json({ error: "Verification limit reached for this network. Please try tomorrow." });
       return;
@@ -925,14 +927,6 @@ app.post(
     const expiresAt = Math.floor(now / 1000) + 300;
 
     await client.execute({ sql: "DELETE FROM otp_challenges WHERE phone = ?", args: [cleanPhone] });
-    await client.execute({
-      sql: "INSERT INTO otp_challenges (id, phone, otp_hash, attempts, expires_at, verified, created_at) VALUES (?, ?, ?, 0, ?, 0, ?)",
-      args: [randomId("otp"), cleanPhone, otpHash, expiresAt, now],
-    });
-    await client.execute({
-      sql: "INSERT INTO otp_send_log (id, phone, ip_hash, created_at) VALUES (?, ?, ?, ?)",
-      args: [randomId("otpsend"), cleanPhone, ipHash, now],
-    });
 
     throttle = {
       sends: throttle.sends + 1,
@@ -940,7 +934,17 @@ app.post(
       lockUntil: throttle.lockUntil,
       windowStart: throttle.windowStart || now,
     };
-    await saveOtpThrottle(cleanPhone, throttle);
+    await Promise.all([
+      client.execute({
+        sql: "INSERT INTO otp_challenges (id, phone, otp_hash, attempts, expires_at, verified, created_at) VALUES (?, ?, ?, 0, ?, 0, ?)",
+        args: [randomId("otp"), cleanPhone, otpHash, expiresAt, now],
+      }),
+      client.execute({
+        sql: "INSERT INTO otp_send_log (id, phone, ip_hash, created_at) VALUES (?, ?, ?, ?)",
+        args: [randomId("otpsend"), cleanPhone, ipHash, now],
+      }),
+      saveOtpThrottle(cleanPhone, throttle),
+    ]);
 
     const sendsLeft = Math.max(0, OTP_SEND_LIMIT - throttle.sends);
     const nextLockSeconds =
