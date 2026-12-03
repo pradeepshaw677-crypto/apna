@@ -352,7 +352,7 @@ export default function App() {
   // Triggered on boot and whenever the shared live_events bus fires.
   // ------------------------------------------------------------------
   const applyLiveProducts = (next: Product[]) => {
-    if (!Array.isArray(next) || next.length === 0) return;
+    if (!Array.isArray(next)) return;
     setProductsList((prev) => {
       if (
         prev.length === next.length &&
@@ -375,7 +375,7 @@ export default function App() {
       api.getSession().catch(() => null),
       api.getOrders().catch(() => null),
     ]);
-    if (productRes?.products?.length) applyLiveProducts(productRes.products);
+    if (productRes && Array.isArray(productRes.products)) applyLiveProducts(productRes.products);
     if (content) setSiteContent(content);
     if (session?.authenticated && session.user) setCurrentUser(session.user);
     if (Array.isArray(serverOrders) && serverOrders.length > 0) {

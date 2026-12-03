@@ -73,7 +73,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ onBackToShop }) => {
       const res = await uploadToCloudinary(file, 'complaints');
       setUploadedProof(res.url);
     } catch (err: any) {
-      setUploadError(err?.message || 'Could not upload this image. Please use a JPEG, PNG or WebP file under 5 MB.');
+      setUploadError(err?.message || 'Could not upload this image. Use a photo up to 25 MB (auto-compressed before upload).');
     } finally {
       setIsUploadingProof(false);
     }
