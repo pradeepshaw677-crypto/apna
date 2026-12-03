@@ -1,10 +1,10 @@
 import React from 'react';
-import { Gift, AlertCircle, HelpCircle, Heart, MapPin, LogOut, X, ChevronRight } from 'lucide-react';
+import { Gift, AlertCircle, HelpCircle, Heart, MapPin, LogOut, Trash2, X, ChevronRight } from 'lucide-react';
 
 interface DashboardOptionsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelectOption: (option: 'refer' | 'complaints' | 'support' | 'wishlist' | 'addresses' | 'logout') => void;
+  onSelectOption: (option: 'refer' | 'complaints' | 'support' | 'wishlist' | 'addresses' | 'delete-account' | 'logout') => void;
 }
 
 export const DashboardOptionsModal: React.FC<DashboardOptionsModalProps> = ({
@@ -111,10 +111,21 @@ export const DashboardOptionsModal: React.FC<DashboardOptionsModalProps> = ({
 
           <button
             onClick={() => {
+              onSelectOption('delete-account');
+              onClose();
+            }}
+            className="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-white ring-1 ring-red-200 text-red-600 hover:bg-red-50 transition-colors text-left mt-2"
+          >
+            <Trash2 className="w-5 h-5" />
+            <span className="text-sm font-bold">Delete Account</span>
+          </button>
+
+          <button
+            onClick={() => {
               onSelectOption('logout');
               onClose();
             }}
-            className="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-red-50 text-red-600 hover:bg-red-100 transition-colors text-left mt-2"
+            className="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-red-50 text-red-600 hover:bg-red-100 transition-colors text-left"
           >
             <LogOut className="w-5 h-5" />
             <span className="text-sm font-bold">Logout Account</span>

@@ -90,9 +90,12 @@ export interface PincodeResult {
 export interface StoreInfoResult {
   name: string;
   phone: string;
+  email?: string;
   address: string;
+  gstNumber?: string;
   isOrderingActive: boolean;
   freeDeliveryThreshold: number;
+  returnWindowDays?: number;
 }
 
 export interface CouponPreviewResult {
@@ -372,6 +375,11 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
+  },
+
+  // Permanently delete the logged-in customer account (data is anonymized).
+  async deleteAccount(): Promise<{ success: boolean; message?: string }> {
+    return requestJson('/api/user/account', { method: 'DELETE' });
   },
 
   // Live storefront content (banners, categories, brands, coupons, settings)

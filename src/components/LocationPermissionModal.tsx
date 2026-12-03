@@ -451,7 +451,7 @@ export const LocationPermissionModal: React.FC<LocationPermissionModalProps> = (
   return (
     <div className="fixed inset-0 z-[9998] flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs animate-fadeIn">
       <div
-        className="relative bg-white w-full max-w-lg max-h-[92dvh] rounded-3xl shadow-2xl border-2 border-amber-400 overflow-hidden flex flex-col animate-scaleUp"
+        className="relative bg-white w-[calc(100vw-0.75rem)] sm:w-full max-w-lg max-h-[94dvh] rounded-3xl shadow-2xl border-2 border-amber-400 overflow-hidden flex flex-col animate-scaleUp"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 1. Header */}
@@ -565,7 +565,7 @@ export const LocationPermissionModal: React.FC<LocationPermissionModalProps> = (
         {/* 3. Scrollable Middle Content (Map + Live Address & Circle Eligibility Card) */}
         <div className="flex-1 overflow-y-auto min-h-0 divide-y divide-slate-200">
           {/* Interactive Map */}
-          <div className="relative w-full h-52 sm:h-60 bg-slate-100 overflow-hidden">
+          <div className="relative w-full h-[36dvh] min-h-[210px] max-h-[300px] sm:h-64 sm:max-h-none bg-slate-100 overflow-hidden">
             <div ref={mapContainerRef} className="w-full h-full z-0" />
 
             {/* Top Floating Zone Status Badge */}

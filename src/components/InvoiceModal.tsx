@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   X, 
   Printer, 
@@ -10,6 +10,7 @@ import {
 import { Order } from '../types';
 import { AbCoinLogo } from './AbCoinLogo';
 import { numberToIndianWords } from '../utils/numberToWords';
+import { api } from '../utils/api';
 
 interface InvoiceModalProps {
   order: Order | null;
@@ -17,6 +18,24 @@ interface InvoiceModalProps {
 }
 
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, onClose }) => {
+  const [storeInfo, setStoreInfo] = useState<{
+    name?: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+    gstNumber?: string;
+  }>({});
+
+  useEffect(() => {
+    let alive = true;
+    api.getStoreInfo().then((info) => {
+      if (alive) setStoreInfo(info || {});
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   if (!order) return null;
 
   const handlePrint = () => {
@@ -97,27 +116,32 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, onClose }) =>
         <div className="overflow-y-auto p-3 sm:p-6 flex-1 bg-slate-100/90 print:p-0 print:bg-white print:overflow-visible">
           
           {/* Authentic Clean Tax Invoice Paper Sheet */}
-          <div className="bg-white p-5 sm:p-8 rounded-2xl sm:rounded-3xl shadow-sm border border-slate-300 text-xs sm:text-sm text-slate-800 space-y-5 print:border-none print:shadow-none print:p-0">
+          <div
+            id="invoice-print-area"
+            className="bg-white p-5 sm:p-8 rounded-2xl sm:rounded-3xl shadow-sm border border-slate-300 text-xs sm:text-sm text-slate-800 space-y-5 print:border-none print:shadow-none print:p-0"
+          >
             
             {/* Store & Bill Header */}
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b-2 border-slate-900">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-xl sm:text-2xl font-black text-slate-950 tracking-tight font-sans">
-                    APKA APNA BAZAR
+                    {(storeInfo.name || 'APKA APNA BAZAR').toUpperCase()}
                   </span>
                   <span className="text-[10px] font-black uppercase bg-amber-400 text-slate-950 px-2 py-0.5 rounded border border-amber-500">
                     Retail Hub
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 mt-1 font-semibold">
-                  Dadu Complex, Near Shitla Mandir, Baharagora, Jharkhand - 832101
+                  {storeInfo.address || 'Dadu Complex, Near Shitla Mandir, Baharagora, Jharkhand - 832101'}
                 </p>
                 <p className="text-xs text-slate-600 font-medium">
-                  Store Helpline: <strong className="text-slate-900 font-bold">+91 9999999999</strong> • GSTIN: 20AAYFT4502E1ZC
+                  Store Helpline: <strong className="text-slate-900 font-bold">{storeInfo.phone || '+91 9999999999'}</strong>
+                  {' • '}
+                  GSTIN: <strong className="text-slate-900 font-bold">{storeInfo.gstNumber || '—'}</strong>
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Email: support@apnabazar.in • Operating Hours: 8:00 AM - 10:00 PM
+                  Email: {storeInfo.email || 'support@apnabazar.in'} • Operating Hours: 8:00 AM - 10:00 PM
                 </p>
               </div>
 
@@ -155,7 +179,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, onClose }) =>
                   <Truck className="w-3.5 h-3.5 text-amber-600" />
                   <span>3-Day Express Doorstep Delivery Across India</span>
                 </p>
-                <p>Delivery OTP: <strong className="font-mono text-amber-950 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded font-black">{order.otp || 'Verified'}</strong></p>
+                <p>Delivery OTP: <strong className="font-mono text-amber-950 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded font-black">{order.otp || 'Not available (5-day validity over)'}</strong></p>
                 <p>Current Status: <strong className="text-emerald-700 capitalize font-black">{getStatusLabel()}</strong></p>
               </div>
             </div>

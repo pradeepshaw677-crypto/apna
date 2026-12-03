@@ -90,6 +90,7 @@ const STORE_INFO = {
   phone: "+91 9999999999",
   email: "support@apnabazar.in",
   address: "Apna Bazar Express Hub, Dadu Complex, Near Shitla Mandir, Baharagora, Jharkhand - 832101",
+  gstNumber: "",
   freeDeliveryThreshold: 499,
   returnWindowDays: 5,
   plusDeliveryAvailable: true,
@@ -624,6 +625,10 @@ function mapOrderRow(row: Record<string, unknown>): Order {
   const discount = roundMoney(Math.max(0, itemTotal + deliveryFee - totalAmount));
   const paymentMethod = String(row.payment_method || "cod");
   const estimated = new Date(createdAt + 3 * 24 * 60 * 60 * 1000);
+  // Delivery OTP sirf 5 din tak valid rehta hai. Uske baad customer ko dikhana band.
+  const DELIVERY_OTP_TTL_MS = 5 * 24 * 60 * 60 * 1000;
+  const otpExpired = Date.now() - createdAt > DELIVERY_OTP_TTL_MS;
+  const otpInactive = ["cancelled", "returned"].includes(status) || otpExpired;
 
   return {
     id: String(row.id),
@@ -644,7 +649,7 @@ function mapOrderRow(row: Record<string, unknown>): Order {
       day: "numeric",
       month: "short",
     })} by 7 PM`,
-    otp: row.delivery_otp ? String(row.delivery_otp) : undefined,
+    otp: row.delivery_otp && !otpInactive ? String(row.delivery_otp) : undefined,
     cancellationAllowed: ["placed", "confirmed", "packing"].includes(status),
     trackingSteps: buildTrackingSteps(status, createdAt),
     userId: String(row.customer_id),
@@ -697,6 +702,7 @@ app.get("/api/store-info", asyncHandler(async (_req, res) => {
     phone: settings.storePhone || STORE_INFO.phone,
     email: settings.storeEmail || STORE_INFO.email,
     address: settings.storeAddress || STORE_INFO.address,
+    gstNumber: settings.gstNumber || STORE_INFO.gstNumber,
     freeDeliveryThreshold: Number(settings.freeDeliveryThreshold) || STORE_INFO.freeDeliveryThreshold,
     returnWindowDays: Number(settings.returnWindowDays) || STORE_INFO.returnWindowDays,
     announcement: settings.announcement || "",
@@ -1054,13 +1060,15 @@ app.post(
       return;
     }
 
-    await client.execute({ sql: "DELETE FROM otp_challenges WHERE phone = ?", args: [cleanPhone] });
-
     const e164Phone = `+91${cleanPhone}`;
-    let userRes = await client.execute({
-      sql: "SELECT * FROM users WHERE phone = ? LIMIT 1",
-      args: [e164Phone],
-    });
+    const [, existingUsers] = await Promise.all([
+      client.execute({ sql: "DELETE FROM otp_challenges WHERE phone = ?", args: [cleanPhone] }),
+      client.execute({
+        sql: "SELECT * FROM users WHERE phone = ? LIMIT 1",
+        args: [e164Phone],
+      }),
+    ]);
+    let userRes = existingUsers;
 
     let row: Record<string, unknown>;
     if (userRes.rows.length === 0) {
@@ -1100,9 +1108,6 @@ app.post(
 
     const sessionUser = mapUserRow(row);
     setSessionCookie(res, sessionUser);
-    await resetOtpThrottle(cleanPhone);
-    await logAuthEvent("login_otp", req, sessionUser.id);
-    await publishLiveEvent("customer.login", { userId: sessionUser.id });
 
     res.setHeader("Cache-Control", "no-store");
     res.json({
@@ -1110,6 +1115,11 @@ app.post(
       user: sessionUser,
       message: "Phone verified successfully via WhatsApp OTP",
     });
+
+    // Housekeeping happens after the response so OTP verify feels instant.
+    void resetOtpThrottle(cleanPhone);
+    void logAuthEvent("login_otp", req, sessionUser.id);
+    void publishLiveEvent("customer.login", { userId: sessionUser.id });
   }),
 );
 
@@ -1371,6 +1381,40 @@ app.patch(
     await publishLiveEvent("profile.updated", { userId: user.id });
     res.setHeader("Cache-Control", "no-store");
     res.json({ success: true, user: sessionUser });
+  }),
+);
+
+// Delete account (self-service). Data anonymized, sessions invalidated.
+app.delete(
+  ["/api/user/account", "/api/v1/customer/account"],
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const user = authed(req);
+    const anonEmail = `deleted_${user.id}@deleted.local`;
+    const tx = await client.transaction("write");
+    try {
+      await tx.execute({ sql: "DELETE FROM addresses WHERE user_id = ?", args: [user.id] });
+      await tx.execute({ sql: "DELETE FROM otp_challenges WHERE phone = ?", args: [user.phone ? user.phone.replace(/^\+91/, "") : "__none__"] });
+      await tx.execute({
+        sql: `UPDATE users
+                 SET name = ?, email = ?, phone = NULL, avatar = NULL,
+                     google_sub = NULL, is_blocked = 1,
+                     token_version = token_version + 1
+               WHERE id = ?`,
+        args: ["Deleted User", anonEmail, user.id],
+      });
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback();
+      throw error;
+    }
+    invalidateSessionCache(user.id);
+    void resetOtpThrottle(user.phone ? user.phone.replace(/^\+91/, "") : "");
+    clearSessionCookies(res);
+    void logAuthEvent("account_deleted", req, user.id);
+    void publishLiveEvent("customer.deleted", { userId: user.id });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ success: true, message: "Account deleted successfully" });
   }),
 );
 

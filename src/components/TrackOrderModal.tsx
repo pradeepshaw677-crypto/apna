@@ -227,8 +227,8 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
                   </p>
                 </div>
 
-                {/* 6-DIGIT DELIVERY OTP BOX */}
-                {displayedOrder.orderStatus !== 'delivered' && displayedOrder.orderStatus !== 'cancelled' && (
+                {/* 6-DIGIT DELIVERY OTP BOX (valid for 5 days after order) */}
+                {displayedOrder.orderStatus !== 'delivered' && displayedOrder.orderStatus !== 'cancelled' && displayedOrder.otp && (
                   <div className="w-full sm:w-auto p-3.5 rounded-2xl bg-white border-2 border-amber-400 shadow-md flex items-center justify-between sm:justify-start gap-3">
                     <div className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
                       <KeyRound className="w-5 h-5" />
@@ -239,14 +239,14 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
                       </p>
                       <div className="flex items-center gap-2">
                         <span className="text-xl font-black tracking-widest text-slate-950 font-mono">
-                          {displayedOrder.otp || '482910'}
+                          {displayedOrder.otp}
                         </span>
                         <button
-                          onClick={() => handleCopy(displayedOrder.otp || '482910')}
+                          onClick={() => handleCopy(displayedOrder.otp!)}
                           className="p-1 rounded-md text-slate-400 hover:text-slate-700 cursor-pointer"
                           title="Copy Delivery OTP"
                         >
-                          {copiedOtp === (displayedOrder.otp || '482910') ? (
+                          {copiedOtp === displayedOrder.otp ? (
                             <Check className="w-4 h-4 text-emerald-600" />
                           ) : (
                             <Copy className="w-4 h-4" />
@@ -257,6 +257,12 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
                         Share with rider at doorstep
                       </p>
                     </div>
+                  </div>
+                )}
+
+                {displayedOrder.orderStatus !== 'delivered' && displayedOrder.orderStatus !== 'cancelled' && !displayedOrder.otp && (
+                  <div className="w-full sm:w-auto px-3.5 py-2.5 rounded-2xl bg-slate-100 border border-slate-300 text-[11px] font-bold text-slate-600 text-center sm:text-left">
+                    Delivery OTP 5 din ke baad band ho jata hai.
                   </div>
                 )}
               </div>

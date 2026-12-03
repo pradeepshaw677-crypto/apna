@@ -850,6 +850,32 @@ export default function App() {
     setActiveView('home');
   };
 
+  // Handle Delete Account: permanently removes the account on the server,
+  // wipes local profile/address cache and sends the user back to home.
+  const handleDeleteAccount = async () => {
+    const confirmed = window.confirm(
+      'Kya aap sach me apna account delete karna chahte hain?\n\nAapke saare addresses aur profile data hamesha ke liye hat jayenge. Ye action wapas nahi ho sakta.',
+    );
+    if (!confirmed) return;
+    try {
+      await api.deleteAccount();
+    } catch (err: any) {
+      window.alert(err?.message || 'Account delete nahi ho paya. Thodi der baad try karein.');
+      return;
+    }
+    setCurrentUser(null);
+    try {
+      localStorage.removeItem('ab_user');
+      localStorage.removeItem('apnabazar_address_v1');
+      localStorage.removeItem('apnabazar_addresses_list_v1');
+      sessionStorage.removeItem('ab_pending_cart_action');
+    } catch {}
+    setSavedAddress(getSavedAddress());
+    setActiveView('home');
+    setActiveMobileTab('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleOrderPlaced = (order: Order) => {
     setOrders((prev) => [order, ...prev]);
     setCartItems([]);
@@ -1690,6 +1716,7 @@ export default function App() {
           else if (opt === 'complaints' || opt === 'support') setActiveView('support');
           else if (opt === 'wishlist') setIsWishlistOpen(true);
           else if (opt === 'addresses') setActiveView('addresses');
+          else if (opt === 'delete-account') void handleDeleteAccount();
           else if (opt === 'logout') {
             localStorage.removeItem('ab_user');
             setCurrentUser(null);
