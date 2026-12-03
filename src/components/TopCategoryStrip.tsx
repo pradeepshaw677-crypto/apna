@@ -1,17 +1,20 @@
 import React from 'react';
 import { CATEGORIES } from '../data/products';
+import type { Category } from '../types';
 import { Sparkles, Flame, ChevronRight, LayoutGrid } from 'lucide-react';
 
 interface TopCategoryStripProps {
   selectedCategory: string;
   onSelectCategory: (categoryId: string) => void;
   onOpenMeeshoDrawer?: () => void;
+  categories?: Category[];
 }
 
 export const TopCategoryStrip: React.FC<TopCategoryStripProps> = ({
   selectedCategory,
   onSelectCategory,
   onOpenMeeshoDrawer,
+  categories = CATEGORIES,
 }) => {
   return (
     <section className="w-full bg-white border-b border-slate-200/90 py-3.5 sm:py-4 shadow-2xs relative">
@@ -77,7 +80,7 @@ export const TopCategoryStrip: React.FC<TopCategoryStripProps> = ({
             </button>
           )}
 
-          {CATEGORIES.map((cat) => {
+          {categories.map((cat) => {
             const isSelected = selectedCategory === cat.id;
 
             return (

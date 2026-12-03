@@ -33,6 +33,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
   const [otpStep, setOtpStep] = useState<'phone' | 'verify'>('phone');
   const [resendTimer, setResendTimer] = useState(0);
   const [attemptsLeft, setAttemptsLeft] = useState(3);
+  const [sendsLeft, setSendsLeft] = useState(3);
+  const [lockSeconds, setLockSeconds] = useState(0);
 
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -70,6 +72,23 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
       if (interval) clearInterval(interval);
     };
   }, [resendTimer]);
+
+  useEffect(() => {
+    if (lockSeconds <= 0) return;
+    const interval = setInterval(() => {
+      setLockSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [lockSeconds]);
+
+  // Once a lock expires, re-enable a fresh set of 3 requests. The server is
+  // always the source of truth and will lock again if the limit is exceeded.
+  useEffect(() => {
+    if (lockSeconds === 0 && sendsLeft <= 0) {
+      setSendsLeft(3);
+      setError((prev) => (prev.startsWith('You have used all 3') ? '' : prev));
+    }
+  }, [lockSeconds, sendsLeft]);
 
   if (!isOpen) return null;
 
@@ -164,8 +183,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
         setOtpStep('verify');
         setResendTimer(45);
         setAttemptsLeft(3);
+        const left = typeof res.sendsLeft === 'number' ? res.sendsLeft : Math.max(0, sendsLeft - 1);
+        setSendsLeft(left);
+        if (left <= 0) {
+          setLockSeconds(res.lockSeconds || 600);
+          setError('You have used all 3 OTP requests. Please wait for the lock to expire.');
+        }
       }
     } catch (err: any) {
+      if (err?.data?.lockedUntil) {
+        setLockSeconds(Math.max(1, Number(err.data.retryAfterSeconds) || 600));
+      }
       setError(err?.message || 'Failed to send WhatsApp verification code. Please try again.');
     } finally {
       setIsLoading(false);
@@ -193,6 +221,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
     try {
       const res = await api.verifyWhatsAppOtp(phoneValidation.formatted, otp.trim());
       if (res.success && res.user) {
+        setSendsLeft(3);
+        setLockSeconds(0);
+        setOtp('');
+        setOtpStep('phone');
+        setError('');
         onLoginSuccess(res.user);
         onClose();
       } else {
@@ -200,8 +233,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
       }
     } catch (err: any) {
       const errMsg = err?.message || 'Verification failed. Please try again.';
+      if (err?.data?.lockedUntil) {
+        setLockSeconds(Math.max(1, Number(err.data.retryAfterSeconds) || 600));
+        setAttemptsLeft(0);
+      } else {
+        setAttemptsLeft((prev) => Math.max(0, prev - 1));
+      }
       setError(errMsg);
-      setAttemptsLeft((prev) => Math.max(0, prev - 1));
     } finally {
       setIsLoading(false);
     }
@@ -220,8 +258,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
       if (res.success) {
         setResendTimer(45);
         setAttemptsLeft(3);
+        const left = typeof res.sendsLeft === 'number' ? res.sendsLeft : Math.max(0, sendsLeft - 1);
+        setSendsLeft(left);
+        if (left <= 0) {
+          setLockSeconds(res.lockSeconds || 600);
+          setError('You have used all 3 OTP requests. Please wait for the lock to expire.');
+        }
       }
     } catch (err: any) {
+      if (err?.data?.lockedUntil) {
+        setLockSeconds(Math.max(1, Number(err.data.retryAfterSeconds) || 600));
+      }
       setError(err?.message || 'Failed to resend code.');
     } finally {
       setIsLoading(false);
@@ -337,7 +384,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
 
                   <button
                     type="submit"
-                    disabled={isLoading || phone.length !== 10}
+                    disabled={isLoading || lockSeconds > 0 || phone.length !== 10}
                     className={`w-full py-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all ${
                       phone.length === 10
                         ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer active:scale-95'
@@ -345,7 +392,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
                     }`}
                   >
                     <MessageSquare className="w-4 h-4" />
-                    <span>{isLoading ? 'Sending WhatsApp OTP...' : 'Send WhatsApp OTP →'}</span>
+                    <span>{lockSeconds > 0 ? `Locked — retry in ${Math.ceil(lockSeconds / 60)}m` : isLoading ? 'Sending WhatsApp OTP...' : 'Send WhatsApp OTP →'}</span>
                   </button>
                 </form>
               ) : (
@@ -407,7 +454,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
 
                   <button
                     type="submit"
-                    disabled={isLoading || otp.length !== 6}
+                    disabled={isLoading || attemptsLeft <= 0 || otp.length !== 6}
                     className={`w-full py-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all ${
                       otp.length === 6
                         ? 'bg-slate-900 hover:bg-slate-800 text-white cursor-pointer active:scale-95'
@@ -419,11 +466,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
 
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-[11px] text-slate-500">
-                      {resendTimer > 0 ? `Resend code in ${resendTimer}s` : "Didn't receive code?"}
+                      {lockSeconds > 0 ? `Try again in ${Math.ceil(lockSeconds / 60)}m` : resendTimer > 0 ? `Resend code in ${resendTimer}s` : sendsLeft <= 0 ? 'OTP limit reached' : "Didn't receive code?"}
                     </span>
                     <button
                       type="button"
-                      disabled={resendTimer > 0 || isLoading}
+                      disabled={resendTimer > 0 || isLoading || lockSeconds > 0 || sendsLeft <= 0}
                       onClick={handleResendOtp}
                       className={`text-[11px] font-bold ${
                         resendTimer > 0

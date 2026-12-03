@@ -8,6 +8,7 @@ interface OffersModalProps {
   onClose: () => void;
   onApplyCoupon: (coupon: Coupon) => void;
   appliedCoupon: Coupon | null;
+  coupons?: Coupon[];
 }
 
 export const OffersModal: React.FC<OffersModalProps> = ({
@@ -15,6 +16,7 @@ export const OffersModal: React.FC<OffersModalProps> = ({
   onClose,
   onApplyCoupon,
   appliedCoupon,
+  coupons = AVAILABLE_COUPONS,
 }) => {
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
@@ -50,7 +52,7 @@ export const OffersModal: React.FC<OffersModalProps> = ({
         </div>
 
         <div className="p-4 sm:p-5 overflow-y-auto space-y-3">
-          {AVAILABLE_COUPONS.map((coupon) => {
+          {coupons.map((coupon) => {
             const isApplied = appliedCoupon?.code === coupon.code;
 
             return (

@@ -32,10 +32,12 @@ import {
   DeliveryAddress, 
   Order, 
   UserProfile,
-  WalletTransaction 
+  WalletTransaction,
+  Category
 } from './types';
 import { CATEGORIES, PRODUCTS, AVAILABLE_COUPONS } from './data/products';
 import { api } from './utils/api';
+import { subscribeLive, subscribeLiveStatus } from './utils/live';
 import { 
   getSavedCart, 
   saveCart, 
@@ -44,7 +46,8 @@ import {
   getSavedOrders, 
   saveOrders, 
   getSavedAddress, 
-  saveAddress 
+  saveAddress,
+  saveAddressesList
 } from './utils/storage';
 import { getSizePriceDelta, formatINR } from './utils/pricing';
 
@@ -232,6 +235,11 @@ export default function App() {
   // User Authentication State (Secured via HttpOnly session cookies)
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
 
+  // Live admin <-> website sync state
+  const [siteContent, setSiteContent] = useState<Record<string, any> | null>(null);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const liveRefreshRef = useRef<number | null>(null);
+
   // Delivery Location & Verification State
   const [deliveryLocation, setDeliveryLocation] = useState(() => {
     return localStorage.getItem('ab_delivery_location') || 'Baharagora 832101 (Jharkhand)';
@@ -338,6 +346,157 @@ export default function App() {
     });
     return () => { isMounted = false; };
   }, []);
+
+  // ------------------------------------------------------------------
+  // Live sync: pull products, storefront content, session and orders.
+  // Triggered on boot and whenever the shared live_events bus fires.
+  // ------------------------------------------------------------------
+  const applyLiveProducts = (next: Product[]) => {
+    if (!Array.isArray(next) || next.length === 0) return;
+    setProductsList((prev) => {
+      if (
+        prev.length === next.length &&
+        prev[0]?.id === next[0]?.id &&
+        prev[0]?.price === next[0]?.price
+      ) {
+        return prev;
+      }
+      return next;
+    });
+    try {
+      localStorage.setItem('ab_cached_products_v2', JSON.stringify(next));
+    } catch {}
+  };
+
+  const refreshLiveData = async () => {
+    const [productRes, content, session, serverOrders] = await Promise.all([
+      api.getProducts().catch(() => null),
+      api.getSiteContent(),
+      api.getSession().catch(() => null),
+      api.getOrders().catch(() => null),
+    ]);
+    if (productRes?.products?.length) applyLiveProducts(productRes.products);
+    if (content) setSiteContent(content);
+    if (session?.authenticated && session.user) setCurrentUser(session.user);
+    if (Array.isArray(serverOrders) && serverOrders.length > 0) {
+      setOrders((prev) => {
+        const merged = [...prev];
+        serverOrders.forEach((order) => {
+          if (!merged.some((existing) => existing.id === order.id)) merged.push(order);
+        });
+        return merged;
+      });
+    }
+  };
+
+  useEffect(() => {
+    void refreshLiveData();
+    const unsubscribe = subscribeLive(() => {
+      if (liveRefreshRef.current) window.clearTimeout(liveRefreshRef.current);
+      liveRefreshRef.current = window.setTimeout(() => {
+        void refreshLiveData();
+      }, 400);
+    });
+    const unsubscribeStatus = subscribeLiveStatus(setLiveConnected);
+    return () => {
+      unsubscribe();
+      unsubscribeStatus();
+      if (liveRefreshRef.current) window.clearTimeout(liveRefreshRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const settings = (siteContent?.settings || {}) as Record<string, any>;
+    const root = document.documentElement;
+    if (settings.themePrimaryColor) root.style.setProperty('--ab-primary', String(settings.themePrimaryColor));
+    if (settings.themeAccentColor) root.style.setProperty('--ab-accent', String(settings.themeAccentColor));
+    if (settings.themeSurfaceColor) root.style.setProperty('--ab-surface', String(settings.themeSurfaceColor));
+  }, [siteContent]);
+
+  // Auto-fill the saved mobile number in the delivery address once the
+  // customer is signed in (phone OTP or Google + phone saved earlier).
+  useEffect(() => {
+    if (!currentUser) return;
+    const phone = String(currentUser.phone || '').replace(/\D/g, '').slice(-10);
+    if (phone.length === 10) {
+      setSavedAddress((prev) => (prev.phoneNumber ? prev : { ...prev, phoneNumber: phone }));
+    }
+    let cancelled = false;
+    api
+      .getAddresses()
+      .then((list) => {
+        if (cancelled || !Array.isArray(list) || list.length === 0) return;
+        const preferred = list.find((addr) => addr.isDefault) || list[0];
+        setSavedAddress((prev) => ({ ...prev, ...preferred, phoneNumber: prev.phoneNumber || preferred.phoneNumber || phone }));
+        saveAddressesList(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.phone]);
+
+  const liveCategories = useMemo<Category[]>(() => {
+    const list = siteContent?.categories;
+    if (!Array.isArray(list) || list.length === 0) return CATEGORIES;
+    return list
+      .filter((item: any) => item && (item.id || item.name))
+      .map((item: any) => ({
+        ...(CATEGORIES.find((cat) => cat.id === item.id) || {}),
+        ...item,
+        id: String(item.id || item.name),
+        name: String(item.name || item.title || 'Collection'),
+      })) as Category[];
+  }, [siteContent]);
+
+  const liveBrands = useMemo(() => {
+    const list = siteContent?.brands;
+    if (!Array.isArray(list) || list.length === 0) return undefined;
+    return list
+      .filter((item: any) => item && (item.name || item.title))
+      .map((item: any, index: number) => ({
+        name: String(item.name || item.title || `Brand ${index + 1}`),
+        category: String(item.subtitle || item.category || 'Featured'),
+        logoUrl: String(item.image || item.logoUrl || ''),
+      }));
+  }, [siteContent]);
+
+  const liveBanners = useMemo(() => {
+    const list = siteContent?.banners;
+    if (!Array.isArray(list) || list.length === 0) return undefined;
+    return list
+      .filter((item: any) => item && (item.title || item.brand))
+      .map((item: any, index: number) => ({
+        id: String(item.id || `banner-${index}`),
+        brand: String(item.brand || item.title || ''),
+        brandLogoText: item.brandLogoText ? String(item.brandLogoText) : undefined,
+        title: String(item.title || item.brand || ''),
+        offerTag: String(item.offerTag || ''),
+        subtitle: String(item.subtitle || ''),
+        bankOffer: String(item.bankOffer || ''),
+        bgGradient: String(item.bgGradient || 'from-[#0f172a] via-[#1e293b] to-[#334155]'),
+        accentColor: String(item.accentColor || '#fbbf24'),
+        image: String(item.image || ''),
+        localAsset: item.localAsset ? String(item.localAsset) : undefined,
+        targetProductId: item.targetProductId ? String(item.targetProductId) : undefined,
+        categoryId: item.categoryId || undefined,
+      }));
+  }, [siteContent]);
+
+  const liveCoupons = useMemo<Coupon[]>(() => {
+    const list = siteContent?.coupons;
+    if (!Array.isArray(list) || list.length === 0) return AVAILABLE_COUPONS;
+    return list.map((item: any) => ({
+      code: String(item.code || item.id || '').toUpperCase(),
+      discountType: (item.discountType === 'fixed' ? 'fixed' : 'percentage') as 'fixed' | 'percentage',
+      discountValue: Number(item.discountValue) || 0,
+      minOrderValue: Number(item.minOrderValue) || 0,
+      description: String(item.description || item.title || ''),
+      expiryText: item.expiryText ? String(item.expiryText) : undefined,
+    })).filter((coupon) => Boolean(coupon.code));
+  }, [siteContent]);
+
+  const liveAnnouncement = String((siteContent?.settings as any)?.announcement || '').trim();
 
   // Recover any Cloudinary/CDN image that fails, then show a safe placeholder.
   useEffect(() => {
@@ -658,6 +817,26 @@ export default function App() {
     }
   };
 
+  // Persist a delivery address (local cache + shared DB) and, for Google
+  // sign-ups, remember the mobile number so it is never asked twice.
+  const handleSaveAddress = async (addr: DeliveryAddress) => {
+    setSavedAddress(addr);
+    try {
+      saveAddress(addr);
+    } catch {}
+    if (!currentUser) return;
+    try {
+      await api.saveAddress(addr);
+    } catch {}
+    const phone = String(addr.phoneNumber || '').replace(/\D/g, '').slice(-10);
+    if (phone.length === 10 && !currentUser.phone) {
+      try {
+        const res = await api.updateProfile({ phone });
+        if (res?.user) setCurrentUser(res.user);
+      } catch {}
+    }
+  };
+
   // Handle Logout: Clears server-side HttpOnly session cookie & frontend state
   const handleLogout = async () => {
     try {
@@ -929,6 +1108,13 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-amber-100 selection:text-amber-900 pb-16 md:pb-0">
       
+      {/* Live announcement configured in the admin panel */}
+      {liveAnnouncement && (
+        <div className="w-full bg-slate-900 text-amber-300 text-center text-[11px] sm:text-xs font-bold py-2 px-3 tracking-wide">
+          {liveAnnouncement}
+        </div>
+      )}
+
       {/* 1. Header with Search, Category Dropdown, Location & Auth */}
       <Header
         cartItems={cartItems}
@@ -958,6 +1144,8 @@ export default function App() {
         onOpenLocationModal={() => setIsLocationModalOpen(true)}
         deliveryLocation={deliveryLocation}
         onOpenMeeshoDrawer={() => setIsMeeshoDrawerOpen(true)}
+        categories={liveCategories}
+        brands={liveBrands}
       />
 
       {/* Order Success Top Banner (if recently ordered) */}
@@ -1024,6 +1212,7 @@ export default function App() {
 
         {activeView === 'addresses' && (
           <AddressesView
+            currentUser={currentUser}
             onSelectAddress={(addr) => setSavedAddress(addr)}
             onBackToShop={() => setActiveView('home')}
           />
@@ -1113,6 +1302,7 @@ export default function App() {
             cartCount={cartItems.reduce((sum, it) => sum + it.quantity, 0)}
             onOpenCart={() => setIsCartOpen(true)}
             pincode={selectedPincode}
+            banners={liveBanners as any}
           />
 
           {/* 2. User Explicit Request: "isme banner ke baad shop by category do" */}
@@ -1125,6 +1315,7 @@ export default function App() {
                 productSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
               }}
               onOpenMeeshoDrawer={() => setIsMeeshoDrawerOpen(true)}
+              categories={liveCategories}
             />
           </div>
 
@@ -1549,9 +1740,10 @@ export default function App() {
             cartItems={cartItems}
             appliedCoupon={appliedCoupon}
             savedAddress={savedAddress}
-            onSaveAddress={setSavedAddress}
+            onSaveAddress={handleSaveAddress}
             onOrderPlaced={handleOrderPlaced}
             userId={currentUser?.id}
+            userPhone={currentUser?.phone}
             walletBalance={currentUser?.walletBalance ?? 0}
             onDeductWalletCoins={handleDeductWalletCoins}
           />
@@ -1579,6 +1771,7 @@ export default function App() {
       />
 
       <OffersModal
+        coupons={liveCoupons}
         isOpen={isOffersOpen}
         onClose={() => setIsOffersOpen(false)}
         onApplyCoupon={(c) => {

@@ -2,11 +2,13 @@ import { Product, Coupon, Order, DeliveryAddress, UserProfile, CartItem, Product
 
 export class ApiError extends Error {
   status: number;
+  data: any;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, data: any = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -33,7 +35,7 @@ async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
 
   const data = await readJson(response);
   if (!response.ok) {
-    throw new ApiError(data?.error || 'Request failed. Please try again.', response.status);
+    throw new ApiError(data?.error || 'Request failed. Please try again.', response.status, data);
   }
   return data as T;
 }
@@ -123,7 +125,7 @@ export const api = {
     return requestJson('/api/auth/google/config');
   },
 
-  async sendWhatsAppOtp(phone: string): Promise<{ success: boolean; message: string }> {
+  async sendWhatsAppOtp(phone: string): Promise<{ success: boolean; message: string; resendInSeconds?: number; sendsLeft?: number; lockSeconds?: number }> {
     return requestJson('/api/v1/customer/auth/whatsapp/send-otp', {
       method: 'POST',
       body: JSON.stringify({ phone }),
@@ -363,6 +365,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(addr),
     });
+  },
+
+  async updateProfile(payload: { phone?: string; name?: string }): Promise<{ success: boolean; user: UserProfile }> {
+    return requestJson('/api/user/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Live storefront content (banners, categories, brands, coupons, settings)
+  async getSiteContent(): Promise<Record<string, any> | null> {
+    try {
+      return await requestJson('/api/site-content');
+    } catch {
+      return null;
+    }
   },
 
   // Admin

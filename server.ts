@@ -8,7 +8,9 @@ import jwt from "jsonwebtoken";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createServer as createViteServer } from "vite";
 import { PRODUCTS, CATEGORIES, AVAILABLE_COUPONS } from "./src/data/products";
-import { Order, CartItem, DeliveryAddress, UserProfile, Product, ProductReview } from "./src/types";
+import { CONTENT_KINDS, ContentKind, DEFAULT_CONTENT, DEFAULT_SETTINGS, SiteSettings } from "./src/data/siteContent";
+import { attachLiveClient, publishLiveEvent, startLiveEvents } from "./server/liveEvents";
+import { Order, CartItem, DeliveryAddress, UserProfile, Product, ProductReview, Coupon } from "./src/types";
 import { getSizePriceDelta } from "./src/utils/pricing";
 import { client, initDatabase } from "./src/db";
 import { initWhatsApp, sendWhatsAppMessage } from "./whatsapp";
@@ -94,6 +96,115 @@ const STORE_INFO = {
   statusNotice: "Live in Baharagora • Express 15-Minute Doorstep Fashion & Footwear Delivery",
 };
 
+/* ------------------------------------------------------------------ */
+/* Editable storefront content                                          */
+/* The admin panel writes site_content / site_settings in the shared    */
+/* database; the website reads the same rows so every edit goes live.   */
+/* ------------------------------------------------------------------ */
+
+function parseContentKind(value: unknown): ContentKind | null {
+  const kind = String(value || "");
+  return (CONTENT_KINDS as readonly string[]).includes(kind) ? (kind as ContentKind) : null;
+}
+
+async function loadSiteSettings(): Promise<SiteSettings> {
+  const settings: Record<string, unknown> = { ...DEFAULT_SETTINGS };
+  try {
+    const result = await client.execute({ sql: "SELECT key, value FROM site_settings", args: [] });
+    for (const row of result.rows) {
+      const key = String(row.key);
+      if (!(key in DEFAULT_SETTINGS)) continue;
+      try {
+        const parsed = JSON.parse(String(row.value));
+        if (typeof parsed === typeof DEFAULT_SETTINGS[key as keyof SiteSettings] || Array.isArray(parsed)) {
+          settings[key] = parsed;
+        }
+      } catch {
+        /* ignore malformed setting rows */
+      }
+    }
+  } catch {
+    /* table not created yet — use defaults */
+  }
+  return settings as unknown as SiteSettings;
+}
+
+async function contentIsInitialized(): Promise<boolean> {
+  try {
+    const result = await client.execute({
+      sql: "SELECT 1 AS found FROM site_settings WHERE key = 'content_initialized' LIMIT 1",
+      args: [],
+    });
+    return result.rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function getContentRows(kind: ContentKind, activeOnly = true): Promise<Record<string, unknown>[]> {
+  try {
+    const result = await client.execute({
+      sql: `SELECT item_id, data_json, is_active, sort_order FROM site_content
+        WHERE kind = ?${activeOnly ? " AND is_active = 1" : ""}
+        ORDER BY sort_order ASC, created_at ASC`,
+      args: [kind],
+    });
+    return result.rows.map((row) => {
+      const data = safeJsonParse<Record<string, unknown>>(String(row.data_json), {});
+      return {
+        ...data,
+        id: String(row.item_id),
+        isActive: Number(row.is_active) === 1,
+        sortOrder: Number(row.sort_order) || 0,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function mapCouponRow(row: Record<string, unknown>): Coupon | null {
+  const code = String(row.code || row.id || "").trim().toUpperCase();
+  if (!code) return null;
+  const discountType = String(row.discountType || "percentage") === "fixed" ? "fixed" : "percentage";
+  const discountValue = Number(row.discountValue);
+  const minOrderValue = Number(row.minOrderValue);
+  return {
+    code,
+    discountType,
+    discountValue: Number.isFinite(discountValue) ? discountValue : 0,
+    minOrderValue: Number.isFinite(minOrderValue) ? minOrderValue : 0,
+    description: String(row.description || row.title || "").slice(0, 200),
+    expiryText: row.expiryText ? String(row.expiryText).slice(0, 80) : undefined,
+  };
+}
+
+async function getPublicCoupons(): Promise<Coupon[]> {
+  try {
+    if (await contentIsInitialized()) {
+      const rows = await getContentRows("coupons", true);
+      const mapped = rows.map(mapCouponRow).filter((coupon): coupon is Coupon => Boolean(coupon));
+      if (mapped.length > 0) return mapped;
+    }
+  } catch {
+    /* fall back to built-in coupons */
+  }
+  return AVAILABLE_COUPONS;
+}
+
+async function getPublicSiteContent(): Promise<Record<string, unknown>> {
+  const initialized = await contentIsInitialized();
+  const content: Record<string, unknown> = {};
+  for (const kind of CONTENT_KINDS) {
+    if (kind === "coupons") continue;
+    const rows = await getContentRows(kind, true);
+    content[kind] = initialized && rows.length > 0 ? rows : DEFAULT_CONTENT[kind];
+  }
+  content.coupons = await getPublicCoupons();
+  content.settings = await loadSiteSettings();
+  return content;
+}
+
 interface SessionUser extends UserProfile {
   tokenVersion: number;
 }
@@ -110,7 +221,14 @@ app.disable("x-powered-by");
 app.disable("etag");
 
 app.use(securityHeaders);
-app.use(compression({ threshold: 1024, level: 6 }));
+app.use(
+  compression({
+    threshold: 1024,
+    level: 6,
+    // Never buffer the realtime stream.
+    filter: (req, res) => req.path !== "/api/public/events" && compression.filter(req, res),
+  }),
+);
 app.use(originGuard);
 app.use(cookieParser());
 app.use(requireJson);
@@ -373,7 +491,7 @@ function mapProductRow(row: Record<string, unknown>): Product {
   };
 }
 
-const CATALOG_CACHE_TTL = 20_000;
+const CATALOG_CACHE_TTL = 2_000;
 let catalogCache: { at: number; products: Product[] } | null = null;
 
 export function invalidateCatalogCache(): void {
@@ -570,14 +688,122 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.get("/api/store-info", (_req, res) => {
-  res.setHeader("Cache-Control", "public, max-age=300");
-  res.json(STORE_INFO);
+app.get("/api/store-info", asyncHandler(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const settings = await loadSiteSettings();
+  res.json({
+    ...STORE_INFO,
+    name: settings.storeName || STORE_INFO.name,
+    phone: settings.storePhone || STORE_INFO.phone,
+    email: settings.storeEmail || STORE_INFO.email,
+    address: settings.storeAddress || STORE_INFO.address,
+    freeDeliveryThreshold: Number(settings.freeDeliveryThreshold) || STORE_INFO.freeDeliveryThreshold,
+    returnWindowDays: Number(settings.returnWindowDays) || STORE_INFO.returnWindowDays,
+    announcement: settings.announcement || "",
+    maintenanceMode: settings.maintenanceMode === true,
+    logoUrl: settings.logoUrl || "",
+    themePrimaryColor: settings.themePrimaryColor,
+    themeAccentColor: settings.themeAccentColor,
+    themeSurfaceColor: settings.themeSurfaceColor,
+  });
+}));
+
+app.get("/api/site-content", asyncHandler(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await getPublicSiteContent());
+}));
+
+/* Realtime change stream consumed by every open storefront tab. */
+app.get("/api/public/events", (req, res) => {
+  attachLiveClient(req, res);
 });
 
 /* ------------------------------------------------------------------ */
 /* Authentication                                                      */
 /* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* OTP abuse throttle                                                   */
+/* 3 sends (or 3 wrong codes) -> 10 minute lock. If it happens again    */
+/* within the same day -> 30 minute lock. State lives in the database   */
+/* so it survives restarts and is shared across instances.              */
+/* ------------------------------------------------------------------ */
+
+const OTP_SEND_LIMIT = 3;
+const OTP_LOCK_FIRST_MS = 10 * 60_000;
+const OTP_LOCK_SECOND_MS = 30 * 60_000;
+const OTP_WINDOW_MS = 24 * 60 * 60_000;
+const OTP_RESEND_SECONDS = 45;
+
+interface OtpThrottle {
+  sends: number;
+  stage: number;
+  lockUntil: number;
+  windowStart: number;
+}
+
+async function loadOtpThrottle(phone: string): Promise<OtpThrottle> {
+  try {
+    const result = await client.execute({
+      sql: "SELECT sends, stage, lock_until, window_start FROM otp_throttle WHERE phone = ? LIMIT 1",
+      args: [phone],
+    });
+    const row = result.rows[0];
+    if (!row) return { sends: 0, stage: 0, lockUntil: 0, windowStart: 0 };
+    return {
+      sends: Number(row.sends) || 0,
+      stage: Number(row.stage) || 0,
+      lockUntil: Number(row.lock_until) || 0,
+      windowStart: Number(row.window_start) || 0,
+    };
+  } catch {
+    return { sends: 0, stage: 0, lockUntil: 0, windowStart: 0 };
+  }
+}
+
+async function saveOtpThrottle(phone: string, state: OtpThrottle): Promise<void> {
+  try {
+    await client.execute({
+      sql: `INSERT INTO otp_throttle (phone, sends, stage, lock_until, window_start, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(phone) DO UPDATE SET
+          sends = excluded.sends,
+          stage = excluded.stage,
+          lock_until = excluded.lock_until,
+          window_start = excluded.window_start,
+          updated_at = excluded.updated_at`,
+      args: [phone, state.sends, state.stage, state.lockUntil, state.windowStart, Date.now()],
+    });
+  } catch {
+    /* throttle persistence is best-effort */
+  }
+}
+
+function otpLockMessage(until: number): string {
+  const seconds = Math.max(1, Math.ceil((until - Date.now()) / 1000));
+  const minutes = Math.ceil(seconds / 60);
+  return `Too many OTP requests. Please try again after ${minutes} minute${minutes > 1 ? "s" : ""}.`;
+}
+
+async function applyOtpLock(phone: string, state: OtpThrottle): Promise<OtpThrottle> {
+  const duration = state.stage <= 0 ? OTP_LOCK_FIRST_MS : OTP_LOCK_SECOND_MS;
+  const next: OtpThrottle = {
+    sends: 0,
+    stage: state.stage + 1,
+    lockUntil: Date.now() + duration,
+    windowStart: Date.now(),
+  };
+  await saveOtpThrottle(phone, next);
+  return next;
+}
+
+async function resetOtpThrottle(phone: string): Promise<void> {
+  try {
+    await client.execute({ sql: "DELETE FROM otp_throttle WHERE phone = ?", args: [phone] });
+  } catch {
+    /* ignore */
+  }
+}
 
 const otpSendIpLimiter = rateLimit({
   windowMs: 15 * 60_000,
@@ -622,8 +848,38 @@ app.post(
     }
 
     const now = Date.now();
-    const oneDayAgo = now - 24 * 60 * 60 * 1000;
+    const oneDayAgo = now - OTP_WINDOW_MS;
 
+    /* 1) Database-backed lockout: 3 tries -> 10 min, repeat -> 30 min. */
+    let throttle = await loadOtpThrottle(cleanPhone);
+    if (throttle.windowStart > 0 && now - throttle.windowStart > OTP_WINDOW_MS) {
+      throttle = { sends: 0, stage: 0, lockUntil: throttle.lockUntil, windowStart: now };
+    }
+    if (throttle.lockUntil > now) {
+      const retryAfterSeconds = Math.ceil((throttle.lockUntil - now) / 1000);
+      res.setHeader("Retry-After", String(retryAfterSeconds));
+      res.status(429).json({
+        error: otpLockMessage(throttle.lockUntil),
+        lockedUntil: throttle.lockUntil,
+        retryAfterSeconds,
+      });
+      return;
+    }
+
+    /* 2) Hard cap: only 3 OTP sends, then the 10/30 minute lock kicks in. */
+    if (throttle.sends >= OTP_SEND_LIMIT) {
+      const locked = await applyOtpLock(cleanPhone, throttle);
+      const retryAfterSeconds = Math.ceil((locked.lockUntil - now) / 1000);
+      res.setHeader("Retry-After", String(retryAfterSeconds));
+      res.status(429).json({
+        error: otpLockMessage(locked.lockUntil),
+        lockedUntil: locked.lockUntil,
+        retryAfterSeconds,
+      });
+      return;
+    }
+
+    /* 3) 45 second cooldown between codes. */
     const latest = await client.execute({
       sql: "SELECT created_at FROM otp_challenges WHERE phone = ? ORDER BY created_at DESC LIMIT 1",
       args: [cleanPhone],
@@ -631,9 +887,12 @@ app.post(
     if (latest.rows.length > 0) {
       const createdAt = Number(latest.rows[0].created_at);
       const elapsed = Math.floor((now - createdAt) / 1000);
-      if (elapsed < 45) {
+      if (elapsed < OTP_RESEND_SECONDS) {
+        const retryAfterSeconds = OTP_RESEND_SECONDS - elapsed;
+        res.setHeader("Retry-After", String(retryAfterSeconds));
         res.status(429).json({
-          error: `Please wait ${45 - elapsed} seconds before requesting a new WhatsApp OTP.`,
+          error: `Please wait ${retryAfterSeconds} seconds before requesting a new WhatsApp OTP.`,
+          retryAfterSeconds,
         });
         return;
       }
@@ -675,20 +934,44 @@ app.post(
       args: [randomId("otpsend"), cleanPhone, ipHash, now],
     });
 
-    const delivered = await sendWhatsAppMessage(
-      `+91${cleanPhone}`,
-      `Your Apna Bazar security code is: ${otp}. Valid for 5 minutes. Do not share this OTP with anyone.`,
-    );
+    throttle = {
+      sends: throttle.sends + 1,
+      stage: throttle.stage,
+      lockUntil: throttle.lockUntil,
+      windowStart: throttle.windowStart || now,
+    };
+    await saveOtpThrottle(cleanPhone, throttle);
 
-    if (!delivered) {
-      await client.execute({ sql: "DELETE FROM otp_challenges WHERE phone = ?", args: [cleanPhone] });
-      console.error(`[auth] OTP delivery failed for ${maskPhone(cleanPhone)}`);
-      res.status(502).json({ error: "Could not deliver the WhatsApp OTP right now. Please try again." });
-      return;
-    }
+    const sendsLeft = Math.max(0, OTP_SEND_LIMIT - throttle.sends);
+    const nextLockSeconds =
+      sendsLeft === 0 ? Math.round((throttle.stage <= 0 ? OTP_LOCK_FIRST_MS : OTP_LOCK_SECOND_MS) / 1000) : 0;
+
+    /* Respond immediately so the button flips to "sent" without waiting on
+       the WhatsApp provider. Delivery happens in the background. */
+    res.json({
+      success: true,
+      message: "OTP sent to WhatsApp",
+      resendInSeconds: OTP_RESEND_SECONDS,
+      sendsLeft,
+      lockSeconds: nextLockSeconds,
+    });
 
     console.info(`[auth] OTP dispatched to ${maskPhone(cleanPhone)}`);
-    res.json({ success: true, message: "OTP sent to WhatsApp" });
+    void sendWhatsAppMessage(
+      `+91${cleanPhone}`,
+      `Your Apna Bazar security code is: ${otp}. Valid for 5 minutes. Do not share this OTP with anyone.`,
+    )
+      .then(async (delivered) => {
+        if (!delivered) {
+          console.error(`[auth] OTP delivery failed for ${maskPhone(cleanPhone)}`);
+          try {
+            await client.execute({ sql: "DELETE FROM otp_challenges WHERE phone = ?", args: [cleanPhone] });
+          } catch {
+            /* ignore cleanup failure */
+          }
+        }
+      })
+      .catch(() => undefined);
   }),
 );
 
@@ -747,8 +1030,13 @@ app.post(
       if (nextAttempts >= 3) {
         await client.execute({ sql: "DELETE FROM otp_challenges WHERE phone = ?", args: [cleanPhone] });
         await logAuthEvent("otp_verify_locked", req, null, maskPhone(cleanPhone));
+        const locked = await applyOtpLock(cleanPhone, await loadOtpThrottle(cleanPhone));
+        const retryAfterSeconds = Math.max(1, Math.ceil((locked.lockUntil - Date.now()) / 1000));
+        res.setHeader("Retry-After", String(retryAfterSeconds));
         res.status(429).json({
-          error: "Security lockout: 3 incorrect attempts. Please request a new OTP.",
+          error: `Security lockout: 3 incorrect attempts. Please try again after ${Math.ceil(retryAfterSeconds / 60)} minutes.`,
+          lockedUntil: locked.lockUntil,
+          retryAfterSeconds,
         });
         return;
       }
@@ -808,7 +1096,9 @@ app.post(
 
     const sessionUser = mapUserRow(row);
     setSessionCookie(res, sessionUser);
+    await resetOtpThrottle(cleanPhone);
     await logAuthEvent("login_otp", req, sessionUser.id);
+    await publishLiveEvent("customer.login", { userId: sessionUser.id });
 
     res.setHeader("Cache-Control", "no-store");
     res.json({
@@ -1031,6 +1321,55 @@ app.get(
   }),
 );
 
+app.patch(
+  "/api/user/profile",
+  requireAuth,
+  noStore,
+  asyncHandler(async (req, res) => {
+    const user = authed(req);
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const updates: string[] = [];
+    const args: (string | number | null)[] = [];
+
+    if (body.phone !== undefined) {
+      const phone = normalizePhone(body.phone);
+      if (!phone) throw new HttpError(400, "Enter a valid 10-digit Indian mobile number.");
+      const existing = await client.execute({
+        sql: "SELECT id FROM users WHERE phone = ? AND id <> ? LIMIT 1",
+        args: [`+91${phone}`, user.id],
+      });
+      if (existing.rows.length > 0) {
+        throw new HttpError(409, "This mobile number is already linked to another account.");
+      }
+      updates.push("phone = ?");
+      args.push(`+91${phone}`);
+    }
+
+    if (body.name !== undefined) {
+      const name = cleanText(body.name, { min: 2, max: 80 });
+      if (!name) throw new HttpError(400, "Name must be 2-80 characters.");
+      updates.push("name = ?");
+      args.push(name);
+    }
+
+    if (updates.length === 0) throw new HttpError(400, "No supported fields to update.");
+
+    await client.execute({
+      sql: `UPDATE users SET ${updates.join(", ")} WHERE id = ?`,
+      args: [...args, user.id],
+    });
+    invalidateSessionCache(user.id);
+
+    const fresh = await client.execute({ sql: "SELECT * FROM users WHERE id = ? LIMIT 1", args: [user.id] });
+    const sessionUser = mapUserRow(fresh.rows[0] as unknown as Record<string, unknown>);
+    setSessionCookie(res, sessionUser);
+    await publishLiveEvent("profile.updated", { userId: user.id });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ success: true, user: sessionUser });
+  }),
+);
+
 app.get(
   "/api/user/addresses",
   requireAuth,
@@ -1100,6 +1439,7 @@ app.post(
       await transaction.rollback();
       throw error;
     }
+    await publishLiveEvent("address.saved", { userId: user.id, addressId });
     res.status(201).json({ ...address, id: addressId });
   }),
 );
@@ -1209,10 +1549,10 @@ app.get("/api/categories", (_req, res) => {
   );
 });
 
-app.get("/api/coupons", (_req, res) => {
-  res.setHeader("Cache-Control", "public, max-age=300");
-  res.json(AVAILABLE_COUPONS);
-});
+app.get("/api/coupons", asyncHandler(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await getPublicCoupons());
+}));
 
 app.post(
   "/api/apply-coupon",
@@ -1224,7 +1564,8 @@ app.post(
       res.status(400).json({ valid: false, error: "Valid coupon code and order total are required." });
       return;
     }
-    const coupon = AVAILABLE_COUPONS.find((candidate) => candidate.code.toUpperCase() === code);
+    const activeCoupons = await getPublicCoupons();
+    const coupon = activeCoupons.find((candidate) => candidate.code.toUpperCase() === code);
     if (!coupon) {
       res.status(404).json({ valid: false, error: "Invalid coupon code." });
       return;
@@ -1313,6 +1654,9 @@ app.post(
     const safeTip = clampInt(body.tipAmount, 0, 500, 0);
     const requestedCoins = clampInt(body.abCoinsUsed, 0, 100000, 0);
 
+    const liveSettings = await loadSiteSettings();
+    const activeCoupons = await getPublicCoupons();
+
     let transaction: Awaited<ReturnType<typeof client.transaction>> | null = null;
     try {
       transaction = await client.transaction("write");
@@ -1388,7 +1732,8 @@ app.post(
         throw new HttpError(400, "Order total is invalid.");
       }
 
-      const deliveryFee = subtotal >= STORE_INFO.freeDeliveryThreshold ? 0 : 49;
+      const freeDeliveryThreshold = Number(liveSettings.freeDeliveryThreshold) || STORE_INFO.freeDeliveryThreshold;
+      const deliveryFee = subtotal >= freeDeliveryThreshold ? 0 : 49;
       let discount = 0;
 
       if (couponCode) {
@@ -1399,7 +1744,7 @@ app.post(
         if (used.rows.length > 0) {
           throw new HttpError(409, "This coupon has already been used on your account.");
         }
-        const coupon = AVAILABLE_COUPONS.find((candidate) => candidate.code.toUpperCase() === couponCode);
+        const coupon = activeCoupons.find((candidate) => candidate.code.toUpperCase() === couponCode);
         if (coupon && subtotal >= coupon.minOrderValue) {
           discount =
             coupon.discountType === "fixed"
@@ -1530,6 +1875,8 @@ app.post(
         trackingSteps: buildTrackingSteps("confirmed", createdAt),
       };
 
+      await publishLiveEvent("order.created", { orderId, userId: user.id, totalAmount: total });
+
       res.status(201).json({
         success: true,
         order,
@@ -1586,6 +1933,7 @@ app.patch(
     }
 
     const updated = await loadOrderForUser(order.id, ownerId, false);
+    await publishLiveEvent("order.cancelled", { orderId: order.id, userId: ownerId });
     res.json({
       success: true,
       message: "Order cancelled successfully. Stock restored.",
@@ -1640,6 +1988,7 @@ app.post(
       throw error;
     }
 
+    await publishLiveEvent("order.returned", { orderId: order.id, userId: user.id });
     res.status(201).json({
       success: true,
       message: "Return pickup scheduled.",
@@ -2542,6 +2891,7 @@ async function startServer() {
   try {
     await initDatabase();
     await client.execute("UPDATE users SET wallet_balance = 0 WHERE wallet_balance = 200;");
+    await startLiveEvents();
     console.log("Database initialised.");
   } catch (error) {
     console.error("[db] Initialisation failed:", (error as Error)?.message || error);

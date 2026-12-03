@@ -30,6 +30,7 @@ interface CheckoutModalProps {
   onSaveAddress: (address: DeliveryAddress) => void;
   onOrderPlaced: (order: Order) => void;
   userId?: string;
+  userPhone?: string;
   walletBalance?: number;
   onDeductWalletCoins?: (coins: number) => void;
 }
@@ -43,6 +44,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onSaveAddress,
   onOrderPlaced,
   userId,
+  userPhone,
   walletBalance = 0, // Welcome / default AB coins set to 0
   onDeductWalletCoins,
 }) => {
@@ -72,6 +74,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     !ELIGIBLE_CIRCLE_PINCODES.includes(address.pincode.trim())
   );
   const isDeliveryBlocked = isOutsideCircle || isPincodeOutsideCircle;
+
+  // Prefill the mobile number from the signed-in account (OTP login or a
+  // phone previously saved with a Google account address).
+  useEffect(() => {
+    if (!userPhone) return;
+    const phone = String(userPhone).replace(/\D/g, '').slice(-10);
+    if (phone.length !== 10) return;
+    setAddress((prev) => (prev.phoneNumber ? prev : { ...prev, phoneNumber: phone }));
+  }, [userPhone]);
 
   // Sync savedAddress changes
   useEffect(() => {

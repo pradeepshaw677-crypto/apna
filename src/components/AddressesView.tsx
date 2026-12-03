@@ -16,7 +16,7 @@ import {
   User,
   Compass
 } from 'lucide-react';
-import { DeliveryAddress } from '../types';
+import { DeliveryAddress, UserProfile } from '../types';
 import { getSavedAddressesList, saveAddressesList, saveAddress, getSavedAddress } from '../utils/storage';
 import { LocationPermissionModal } from './LocationPermissionModal';
 import { api } from '../utils/api';
@@ -24,9 +24,10 @@ import { api } from '../utils/api';
 interface AddressesViewProps {
   onSelectAddress?: (addr: DeliveryAddress) => void;
   onBackToShop?: () => void;
+  currentUser?: UserProfile | null;
 }
 
-export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, onBackToShop }) => {
+export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, onBackToShop, currentUser }) => {
   const [addresses, setAddresses] = useState<DeliveryAddress[]>(() => {
     const list = getSavedAddressesList();
     if (list && list.length > 0) return list;
@@ -61,6 +62,32 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
       saveAddress(def);
     }
   }, [addresses]);
+
+  // Load saved addresses from the shared database and auto-fill the mobile
+  // number of the signed-in customer so it is never typed again.
+  useEffect(() => {
+    if (!currentUser) return;
+    const phone = String(currentUser.phone || '').replace(/\D/g, '').slice(-10);
+    if (phone.length === 10) {
+      setFormData((prev) => ({
+        ...prev,
+        phoneNumber: prev.phoneNumber || phone,
+        fullName: prev.fullName || currentUser.name || '',
+      }));
+    }
+    let cancelled = false;
+    api
+      .getAddresses()
+      .then((list) => {
+        if (cancelled || !Array.isArray(list) || list.length === 0) return;
+        setAddresses(list);
+        saveAddressesList(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.phone, currentUser?.name]);
 
   const handleLocationConfirmedFromMap = (pin: string, detectedAddr: string, isExpressZone: boolean) => {
     // Parse address parts or use detected address
@@ -169,7 +196,7 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
     await applyLiveCoords(22.2815, 86.7198, 'Baharagora Central Hub');
   };
 
-  const handleAddAddress = (e: React.FormEvent) => {
+  const handleAddAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.fullName || !formData.streetAddress || !formData.phoneNumber) return;
 
@@ -189,6 +216,17 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
 
     setAddresses([...addresses, newAddr]);
     if (onSelectAddress) onSelectAddress(newAddr);
+
+    if (currentUser) {
+      try {
+        await api.saveAddress(newAddr);
+      } catch {}
+      if (!currentUser.phone) {
+        try {
+          await api.updateProfile({ phone: newAddr.phoneNumber });
+        } catch {}
+      }
+    }
     setIsAdding(false);
     setFormData({
       fullName: '',
@@ -351,7 +389,7 @@ export const AddressesView: React.FC<AddressesViewProps> = ({ onSelectAddress, o
                   maxLength={10}
                   placeholder="e.g. 9876543210"
                   value={formData.phoneNumber}
-                  onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })}
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl outline-none focus:border-amber-500 font-medium"
                 />
               </div>

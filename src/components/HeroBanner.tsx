@@ -30,12 +30,13 @@ interface HeroBannerProps {
   cartCount?: number;
   onOpenCart?: () => void;
   pincode?: string;
+  banners?: TopCarouselSlide[];
 }
 
 // =========================================================================
 // 1. TOP CAROUSEL SLIDES (10 PRO SLIDES MATCHING FLIPKART BIG BANG FESTIVE STYLE)
 // =========================================================================
-interface TopCarouselSlide {
+export interface TopCarouselSlide {
   id: string;
   brand: string;
   brandLogoText?: string;
@@ -204,7 +205,9 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   cartCount = 0,
   onOpenCart,
   pincode = '832101',
+  banners,
 }) => {
+  const slides = banners && banners.length > 0 ? banners : TOP_CAROUSEL_SLIDES;
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const touchStartX = useRef<number | null>(null);
@@ -213,18 +216,18 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   useEffect(() => {
     if (isPaused) return;
     const interval = setInterval(() => {
-      setCurrentSlideIndex((prev) => (prev + 1) % TOP_CAROUSEL_SLIDES.length);
+      setCurrentSlideIndex((prev) => (prev + 1) % (slides.length || 1));
     }, 3500);
     return () => clearInterval(interval);
-  }, [isPaused]);
+  }, [isPaused, slides.length]);
 
   const handleNext = useCallback(() => {
-    setCurrentSlideIndex((prev) => (prev + 1) % TOP_CAROUSEL_SLIDES.length);
-  }, []);
+    setCurrentSlideIndex((prev) => (prev + 1) % (slides.length || 1));
+  }, [slides.length]);
 
   const handlePrev = useCallback(() => {
-    setCurrentSlideIndex((prev) => (prev - 1 + TOP_CAROUSEL_SLIDES.length) % TOP_CAROUSEL_SLIDES.length);
-  }, []);
+    setCurrentSlideIndex((prev) => (prev - 1 + (slides.length || 1)) % (slides.length || 1));
+  }, [slides.length]);
 
   const handleSlideClick = (slide: TopCarouselSlide) => {
     if (slide.targetProductId && onSelectProductById) {
@@ -245,7 +248,8 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
     }
   };
 
-  const currentSlide = TOP_CAROUSEL_SLIDES[currentSlideIndex];
+  const safeIndex = slides.length > 0 ? currentSlideIndex % slides.length : 0;
+  const currentSlide = slides[safeIndex] || TOP_CAROUSEL_SLIDES[0];
 
   return (
     <div className="w-full space-y-6 pb-4">
@@ -339,13 +343,13 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
 
           {/* 10 Indicator Pills (Matching Screenshot with 1 Active Long Pill) */}
           <div className="flex items-center justify-center gap-1.5 pt-3 pb-1">
-            {TOP_CAROUSEL_SLIDES.map((_, i) => (
+            {slides.map((_, i) => (
               <button
                 key={i}
                 type="button"
                 onClick={() => setCurrentSlideIndex(i)}
                 className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                  currentSlideIndex === i 
+                  safeIndex === i 
                     ? 'w-7 sm:w-8 bg-slate-900 shadow-xs' 
                     : 'w-2 sm:w-2.5 bg-slate-300 hover:bg-slate-400'
                 }`}

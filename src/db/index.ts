@@ -198,6 +198,53 @@ export async function initDatabase(): Promise<void> {
     );
   `);
 
+  /* Editable storefront content — written by the admin panel, read here. */
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS site_content (
+      kind TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (kind, item_id)
+    );
+  `);
+
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
+  /* Cross-app realtime bus. The admin panel and the website share one Turso
+     database, so both processes tail this table and push Server-Sent Events
+     to connected browsers without a page refresh. */
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS live_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scope TEXT NOT NULL DEFAULT 'site',
+      action TEXT NOT NULL,
+      payload_json TEXT,
+      created_at INTEGER NOT NULL
+    );
+  `);
+
+  /* OTP abuse throttle: 3 sends -> 10 minute lock, repeat -> 30 minute lock. */
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS otp_throttle (
+      phone TEXT PRIMARY KEY,
+      sends INTEGER NOT NULL DEFAULT 0,
+      stage INTEGER NOT NULL DEFAULT 0,
+      lock_until INTEGER NOT NULL DEFAULT 0,
+      window_start INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
   await client.execute(`
     CREATE TABLE IF NOT EXISTS returns (
       id TEXT PRIMARY KEY,
@@ -257,6 +304,9 @@ export async function initDatabase(): Promise<void> {
   );
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_returns_user ON returns(user_id);`);
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_auth_events_created ON auth_events(created_at);`);
+  await client.execute(`CREATE INDEX IF NOT EXISTS idx_live_events_id ON live_events(id);`);
+  await client.execute(`CREATE INDEX IF NOT EXISTS idx_site_content_kind ON site_content(kind, sort_order);`);
+  await client.execute(`CREATE INDEX IF NOT EXISTS idx_site_settings_key ON site_settings(key);`);
 
   const countRes = await client.execute(`SELECT count(*) AS total FROM products;`);
   const total = Number(countRes.rows[0]?.total ?? 0);

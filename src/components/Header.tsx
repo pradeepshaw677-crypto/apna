@@ -34,9 +34,32 @@ import {
   Flame,
   Coins
 } from 'lucide-react';
-import { Product, CartItem, UserProfile } from '../types';
+import { Product, CartItem, UserProfile, Category } from '../types';
 import { CATEGORIES } from '../data/products';
 import { BrandLogo } from './BrandLogo';
+
+interface HeaderBrand {
+  name: string;
+  category: string;
+  logoUrl?: string;
+}
+
+const DEFAULT_HEADER_BRANDS: HeaderBrand[] = [
+  { name: 'H&M', category: 'Up to 50% Off', logoUrl: '' },
+  { name: 'Nike', category: 'Up to 50% Off', logoUrl: '' },
+  { name: 'Cider', category: 'Up to 70% Off', logoUrl: '' },
+  { name: 'Puma', category: '40-60% Off', logoUrl: '' },
+  { name: 'U.S. Polo Assn.', category: 'Min 40% Off', logoUrl: '' },
+  { name: 'Snitch', category: 'Fashion', logoUrl: '' },
+  { name: 'Campus', category: 'Footwear', logoUrl: '' },
+  { name: 'The Bear House', category: 'Casuals', logoUrl: '' },
+  { name: 'Adidas', category: 'Sneakers', logoUrl: '' },
+  { name: 'Tokyo Talkies', category: 'Western', logoUrl: '' },
+  { name: 'Safari', category: 'Luggage', logoUrl: '' },
+  { name: 'Cantabil', category: 'Formal', logoUrl: '' },
+  { name: 'Libas', category: 'Ethnic', logoUrl: '' },
+  { name: 'Biba', category: 'Festive', logoUrl: '' },
+];
 
 interface HeaderProps {
   cartItems: CartItem[];
@@ -57,6 +80,8 @@ interface HeaderProps {
   onOpenLocationModal?: () => void;
   deliveryLocation?: string;
   onOpenMeeshoDrawer?: () => void;
+  categories?: Category[];
+  brands?: HeaderBrand[];
 }
 
 const PLACEHOLDER_TEXTS = [
@@ -96,6 +121,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenLocationModal,
   deliveryLocation = 'Baharagora 832101',
   onOpenMeeshoDrawer,
+  categories = CATEGORIES,
+  brands = DEFAULT_HEADER_BRANDS,
 }) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
@@ -183,7 +210,7 @@ export const Header: React.FC<HeaderProps> = ({
     window.scrollTo({ top: 450, behavior: 'smooth' });
   };
 
-  const currentCategoryName = CATEGORIES.find(c => c.id === selectedCategory)?.name || 'All Collections';
+  const currentCategoryName = categories.find(c => c.id === selectedCategory)?.name || 'All Collections';
 
   // Compact display of location ("deliver to ka area ghata dao")
   const compactLocationDisplay = deliveryLocation
@@ -709,7 +736,7 @@ export const Header: React.FC<HeaderProps> = ({
               {/* Clean Dropdown Modal */}
               {isCategoryDropdownOpen && (
                 <div className="absolute left-0 top-full mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-50 animate-fadeIn divide-y divide-slate-100">
-                  {CATEGORIES.map((cat) => (
+                  {categories.map((cat) => (
                     <button
                       key={cat.id}
                       onClick={() => handleSelectCategory(cat.id)}
@@ -730,7 +757,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Quick horizontal categories scroll on desktop */}
           <div className="hidden md:flex items-center gap-2 overflow-x-auto no-scrollbar text-xs font-bold">
-            {CATEGORIES.slice(1, 5).map((cat) => (
+            {categories.slice(1, 5).map((cat) => (
               <button
                 key={cat.id}
                 onClick={() => handleSelectCategory(cat.id)}
@@ -971,7 +998,7 @@ export const Header: React.FC<HeaderProps> = ({
                   Shop Categories
                 </div>
 
-                {CATEGORIES.map((cat) => (
+                {categories.map((cat) => (
                   <button
                     key={cat.id}
                     onClick={() => handleSelectCategory(cat.id)}
@@ -1006,22 +1033,7 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { name: 'H&M', category: 'Up to 50% Off', logoUrl: '' },
-                    { name: 'Nike', category: 'Up to 50% Off', logoUrl: '' },
-                    { name: 'Cider', category: 'Up to 70% Off', logoUrl: '' },
-                    { name: 'Puma', category: '40-60% Off', logoUrl: '' },
-                    { name: 'U.S. Polo Assn.', category: 'Min 40% Off', logoUrl: '' },
-                    { name: 'Snitch', category: 'Fashion', logoUrl: '' },
-                    { name: 'Campus', category: 'Footwear', logoUrl: '' },
-                    { name: 'The Bear House', category: 'Casuals', logoUrl: '' },
-                    { name: 'Adidas', category: 'Sneakers', logoUrl: '' },
-                    { name: 'Tokyo Talkies', category: 'Western', logoUrl: '' },
-                    { name: 'Safari', category: 'Luggage', logoUrl: '' },
-                    { name: 'Cantabil', category: 'Formal', logoUrl: '' },
-                    { name: 'Libas', category: 'Ethnic', logoUrl: '' },
-                    { name: 'Biba', category: 'Festive', logoUrl: '' },
-                  ].map((brand) => (
+                  {brands.map((brand) => (
                     <button
                       key={brand.name}
                       onClick={() => {
