@@ -29,6 +29,7 @@ interface CartDrawerProps {
   onApplyCoupon: (coupon: Coupon | null) => void;
   riderTip: number;
   onSetRiderTip: (tip: number) => void;
+  checkoutClosed?: boolean;
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({
@@ -40,6 +41,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onProceedToCheckout,
   appliedCoupon,
   onApplyCoupon,
+  checkoutClosed = false,
 }) => {
   const [couponInput, setCouponInput] = useState('');
   const [couponError, setCouponError] = useState<string | null>(null);
@@ -328,11 +330,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
 
               {/* Checkout CTA */}
+              {checkoutClosed && (
+                <div className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3 py-2.5 text-red-700">
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                  <p className="text-[11px] font-semibold leading-snug">
+                    Ordering is temporarily closed by the store. Please check back soon.
+                  </p>
+                </div>
+              )}
               <button
                 onClick={onProceedToCheckout}
-                className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:from-amber-500 hover:to-yellow-500 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-400/20 transition-all active:scale-98 cursor-pointer"
+                disabled={checkoutClosed}
+                className={
+                  checkoutClosed
+                    ? 'w-full py-3.5 px-4 rounded-xl bg-slate-200 text-slate-500 font-black text-sm flex items-center justify-center gap-2 cursor-not-allowed'
+                    : 'w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:from-amber-500 hover:to-yellow-500 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-400/20 transition-all active:scale-98 cursor-pointer'
+                }
               >
-                <span>Proceed to Checkout</span>
+                <span>{checkoutClosed ? 'Ordering Closed' : 'Proceed to Checkout'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 

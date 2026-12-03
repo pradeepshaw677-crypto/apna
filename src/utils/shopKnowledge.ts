@@ -7,6 +7,8 @@ export interface AssistantContext {
   orders: Order[];
   cartItems: CartItem[];
   user: UserProfile | null;
+  /** Admin ne checkout band kiya hai ya nahi (live site settings). */
+  orderingClosed?: boolean;
 }
 
 export interface AssistantReply {
@@ -313,8 +315,12 @@ function couponsReply(): AssistantReply {
 export function greeting(context: AssistantContext): AssistantReply {
   const name = context.user?.name ? context.user.name.split(" ")[0] : "";
   const hello = name ? `Namaste ${name}!` : "Namaste!";
+  const catalogue = context.products.length;
+  const status = context.orderingClosed
+    ? "\n\nNote: ordering abhi temporarily band hai — browsing chalu hai, naya order baad me place hoga."
+    : "";
   return {
-    text: `${hello} Main Apna Bazar AI hoon. Mujhse products, prices, best deals, delivery, return, coupon aur aapke order ki poori jaankari poochh sakte hain.\n\nAap kya dhoondh rahe hain?`,
+    text: `${hello} Main Apna Bazar AI hoon.${catalogue > 0 ? ` Abhi ${catalogue} products live hain.` : ""} Products, prices, best deals, coupons, delivery, return, invoice aur aapke order/OTP ki poori jaankari poochh sakte hain.${status}\n\nAap kya dhoondh rahe hain?`,
     chips: DEFAULT_CHIPS,
   };
 }
@@ -356,6 +362,63 @@ export function buildAssistantReply(rawInput: string, context: AssistantContext)
   if (/(kaise order|order kaise|how to order|buy kaise|purchase kaise|checkout kaise)/.test(text)) {    return {
       text: "Order karna bahut aasan hai:\n\n1. Product kholen aur size/color chunen.\n2. Add to Cart karein.\n3. Cart me coupon apply karke Checkout kholein.\n4. Address aur payment (COD/UPI/Card) chunen.\n5. Order place karte hi delivery OTP aur tracking mil jayegi.\n\nFree delivery ₹499 se upar hai.",
       chips: ["Best sellers", "Coupons", "Delivery time"],
+    };
+  }
+
+  if (/(otp|delivery otp|handover|otp kya)/.test(text)) {
+    const latest = context.orders[0];
+    if (!context.user || !latest) {
+      return {
+        text: "Delivery OTP order place hone ke baad milta hai. Login karke Orders section kholen — har active order ke saath 6-digit delivery OTP dikhega. Ye OTP delivery associate ko handover ke waqt batana hota hai.",
+        chips: ["Order status", "Login help", "Delivery time"],
+      };
+    }
+    return {
+      text: latest.otp
+        ? `Aapke latest order ${latest.id} ka delivery OTP: ${latest.otp}\n\nYe OTP sirf delivery associate ko handover ke waqt batayein. OTP 5 din tak valid rehta hai.`
+        : `Order ${latest.id} ka delivery OTP abhi active nahi hai (5-day validity over ya order cancel/returned). Orders section me status check karein.`,
+      chips: ["Order status", "Contact support", "Return policy"],
+    };
+  }
+
+  if (/(checkout|order band|ordering closed|dukan band|shop band|maintenance|close|closed)/.test(text)) {
+    return context.orderingClosed
+      ? {
+          text: "Abhi store par ordering temporarily band hai (admin ne checkout close kiya hai). Aap products browse kar sakte hain, lekin naya order place nahi hoga. Thodi der baad checks karein — open hote hi order kar sakte hain.",
+          chips: ["Best sellers", "Contact support", "Delivery time"],
+        }
+      : {
+          text: "Ordering abhi open hai. Product kholen → Add to Cart → Checkout → address aur payment chunen → Order place. ₹499 se upar free delivery hai.",
+          chips: ["How to order", "Best sellers", "Coupons"],
+        };
+  }
+
+  if (/(invoice|bill|receipt|gst|gstin)/.test(text)) {
+    return {
+      text: "Har order ke liye GST tax invoice milti hai. Orders section me order kholen aur ‘Invoice’ / ‘Print Invoice’ par tap karein. Invoice me store ka GSTIN, taxable value, CGST/SGST breakup aur total payable — sab hota hai. Aap use PDF me save ya print kar sakte hain.",
+      chips: ["Order status", "Return policy", "Contact support"],
+    };
+  }
+
+  if (/(delete account|account delete|account hatao|account band|account remove)/.test(text)) {
+    return {
+      text: "Account permanently delete karne ke liye: Dashboard → Delete Account option → confirm. Isse aapka profile, addresses aur login data hamesha ke liye hat jata hai; ye action wapas nahi ho sakta. Orders ki history records business requirement ke liye anon rakh li jaati hai.",
+      chips: ["Contact support", "Login help", "Privacy"],
+    };
+  }
+
+  if (/(coin|coins|wallet|ab coin|reward)/.test(text)) {
+    const balance = context.user?.walletBalance ?? 0;
+    return {
+      text: `AB Coins wallet:\n\n• Current balance: ${balance} coins\n• Checkout par coins redeem karke discount milta hai.\n• 5-day return window ke andar return karne par coins refund hote hain.\n\nDashboard me wallet section se balance aur history dekh sakte hain.`,
+      chips: ["Best sellers", "Coupons", "Order status"],
+    };
+  }
+
+  if (/(address|pata|pincode|pin code|location change|delivery address)/.test(text)) {
+    return {
+      text: "Address add ya change karne ke liye:\n\n• Checkout par ‘Add new address’ se naya pata save karein.\n• Dashboard → Addresses se saved address edit/delete kar sakte hain.\n• Apna mobile number ek hi baar save hota hai, aage autofill ho jata hai.\n\nDelivery PIN code serviceable hona chahiye; checkout par PIN code check ho jata hai.",
+      chips: ["Delivery time", "How to order", "Contact support"],
     };
   }
 

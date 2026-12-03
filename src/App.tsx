@@ -498,6 +498,20 @@ export default function App() {
 
   const liveAnnouncement = String((siteContent?.settings as any)?.announcement || '').trim();
 
+  // Admin panel se "Ordering closed" toggle. Jab ye active ho to checkout
+  // nahi khulega aur server bhi naya order reject karta hai.
+  const isCheckoutClosed = Boolean((siteContent?.settings as any)?.maintenanceMode);
+  const [checkoutClosedNotice, setCheckoutClosedNotice] = useState(false);
+  const openCheckout = () => {
+    if (isCheckoutClosed) {
+      setCheckoutClosedNotice(true);
+      window.setTimeout(() => setCheckoutClosedNotice(false), 3500);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setIsCheckoutOpen(true);
+  };
+
   // Recover any Cloudinary/CDN image that fails, then show a safe placeholder.
   useEffect(() => {
     const handleImageError = (event: Event) => {
@@ -766,7 +780,7 @@ export default function App() {
 
     executeAddToCart(product, targetSize, targetColor, priceOverride);
     setIsCartOpen(false);
-    setIsCheckoutOpen(true);
+    openCheckout();
   };
 
   const handleUpdateQuantity = (product: Product, newQty: number) => {
@@ -806,7 +820,7 @@ export default function App() {
           executeAddToCart(targetProd, pending.size, pending.color, pending.priceOverride);
           if (pending.isBuyNow) {
             setIsCartOpen(false);
-            setIsCheckoutOpen(true);
+            openCheckout();
           } else {
             setIsCartOpen(true);
           }
@@ -839,15 +853,14 @@ export default function App() {
 
   // Handle Logout: Clears server-side HttpOnly session cookie & frontend state
   const handleLogout = async () => {
-    try {
-      await api.logout();
-    } catch {}
+    // UI turant clear karo; server call background me chalti rahe.
     setCurrentUser(null);
     try {
       localStorage.removeItem('ab_user');
       sessionStorage.removeItem('ab_pending_cart_action');
     } catch {}
     setActiveView('home');
+    void api.logout().catch(() => undefined);
   };
 
   // Handle Delete Account: permanently removes the account on the server,
@@ -880,9 +893,10 @@ export default function App() {
     setOrders((prev) => [order, ...prev]);
     setCartItems([]);
     setActiveTrackedOrder(order);
+    // Show the success card (items + price + delivery OTP) first; customer can
+    // tap "Track Live" to open the live map.
     setOrderSuccessBanner(order);
-    // Real-time map & delivery OTP auto open on COD confirmation
-    setIsTrackOrderOpen(true);
+    setIsTrackOrderOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1141,6 +1155,14 @@ export default function App() {
         </div>
       )}
 
+      {/* Admin ne checkout band kiya hai — customer ko saaf dikhao */}
+      {isCheckoutClosed && (
+        <div className="w-full bg-red-600 text-white text-center text-[11px] sm:text-sm font-bold py-2.5 px-3 tracking-wide flex items-center justify-center gap-2">
+          <span className="inline-block w-2 h-2 rounded-full bg-white animate-pulse" />
+          Ordering is temporarily closed by the store. You can browse products, but new orders cannot be placed right now.
+        </div>
+      )}
+
       {/* 1. Header with Search, Category Dropdown, Location & Auth */}
       <Header
         cartItems={cartItems}
@@ -1174,33 +1196,84 @@ export default function App() {
         brands={liveBrands}
       />
 
-      {/* Order Success Top Banner (if recently ordered) */}
+      {/* Order Success Card (product image + price, OTP below) */}
       {orderSuccessBanner && (
-        <div className="bg-slate-900 border-b border-amber-500/40 text-white py-3 px-4 shadow-md animate-fadeIn">
-          <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
-              <CheckCircle2 className="w-5 h-5 text-amber-400 shrink-0" />
-              <span>
-                Order Placed! <strong>{orderSuccessBanner.id}</strong> confirmed via Cash on Delivery. Share OTP <strong className="font-mono bg-amber-400 text-slate-950 px-2 py-0.5 rounded tracking-wider">{orderSuccessBanner.otp}</strong> with delivery associate.
-              </span>
+        <div className="bg-white border-b-2 border-emerald-500 shadow-md animate-fadeIn">
+          <div className="max-w-3xl mx-auto px-4 py-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-6 h-6 text-emerald-500 shrink-0" />
+                <div>
+                  <p className="text-sm sm:text-base font-black text-slate-900">Order Placed Successfully!</p>
+                  <p className="text-[11px] text-slate-500">
+                    Order ID <strong className="text-slate-700">{orderSuccessBanner.id}</strong> • Cash on Delivery
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => {
+                    setActiveTrackedOrder(orderSuccessBanner);
+                    setIsTrackOrderOpen(true);
+                  }}
+                  className="px-3.5 py-1.5 bg-amber-400 text-slate-950 text-xs font-black rounded-lg hover:bg-amber-500 transition-colors cursor-pointer"
+                >
+                  Track Live
+                </button>
+                <button
+                  onClick={() => setOrderSuccessBanner(null)}
+                  className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                  aria-label="Dismiss"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  setActiveTrackedOrder(orderSuccessBanner);
-                  setIsTrackOrderOpen(true);
-                }}
-                className="px-3.5 py-1 bg-amber-400 text-slate-950 text-xs font-black rounded-lg hover:bg-amber-500 transition-colors cursor-pointer"
-              >
-                Track Live
-              </button>
-              <button
-                onClick={() => setOrderSuccessBanner(null)}
-                className="text-slate-400 hover:text-white p-1 cursor-pointer"
-              >
-                ✕
-              </button>
+
+            <div className="mt-3 divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
+              {(orderSuccessBanner.items || []).map((it, i) => (
+                <div key={i} className="p-2.5 bg-white flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={it.product.image}
+                      alt={it.product.name}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-12 h-14 object-cover rounded-xl bg-slate-100 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 line-clamp-1">{it.product.name}</p>
+                      <p className="text-[11px] text-slate-500">
+                        Qty: {it.quantity}
+                        {it.selectedSize ? ` • Size: ${it.selectedSize}` : ''}
+                        {it.selectedColor ? ` • Color: ${it.selectedColor}` : ''}
+                      </p>
+                      <p className="text-[11px] font-semibold text-slate-700 mt-0.5">
+                        ₹{(it.unitPrice || it.product.price).toLocaleString('en-IN')} each
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-black text-slate-900 shrink-0">
+                    ₹{(((it.unitPrice || it.product.price) * it.quantity)).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              ))}
             </div>
+
+            <div className="mt-2 flex items-center justify-end gap-2 text-sm">
+              <span className="text-slate-500 font-semibold">Order Total</span>
+              <span className="font-black text-slate-900">₹{Number(orderSuccessBanner.totalAmount || 0).toLocaleString('en-IN')}</span>
+            </div>
+
+            {orderSuccessBanner.otp ? (
+              <div className="mt-3 rounded-2xl bg-amber-50 border border-amber-300 p-3 text-center">
+                <p className="text-[10px] uppercase tracking-[0.2em] font-black text-amber-700">Delivery OTP</p>
+                <p className="font-mono text-2xl sm:text-3xl font-black tracking-[0.35em] text-slate-900 mt-0.5">
+                  {orderSuccessBanner.otp}
+                </p>
+                <p className="text-[11px] text-amber-800 mt-1">Share this OTP with the delivery associate at handover.</p>
+              </div>
+            ) : null}
           </div>
         </div>
       )}
@@ -1751,12 +1824,13 @@ export default function App() {
         onRemoveItem={handleRemoveFromCart}
         onProceedToCheckout={() => {
           setIsCartOpen(false);
-          setIsCheckoutOpen(true);
+          openCheckout();
         }}
         appliedCoupon={appliedCoupon}
         onApplyCoupon={setAppliedCoupon}
         riderTip={0}
         onSetRiderTip={() => {}}
+        checkoutClosed={isCheckoutClosed}
       />
 
       <Suspense fallback={null}>
@@ -1923,7 +1997,15 @@ export default function App() {
         cartItems={cartItems}
         user={currentUser}
         onSelectProduct={openProduct}
+        orderingClosed={isCheckoutClosed}
       />
+
+      {checkoutClosedNotice && (
+        <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-[70] w-[calc(100vw-2rem)] max-w-sm rounded-2xl bg-red-600 text-white shadow-2xl px-4 py-3 text-sm font-semibold flex items-start gap-2 animate-fadeIn">
+          <span className="inline-block w-2 h-2 mt-1.5 rounded-full bg-white shrink-0" />
+          <span>Ordering is temporarily closed by the store. Please try again later.</span>
+        </div>
+      )}
 
     </div>
   );

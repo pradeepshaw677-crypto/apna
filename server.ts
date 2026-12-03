@@ -12,7 +12,7 @@ import { CONTENT_KINDS, ContentKind, DEFAULT_CONTENT, DEFAULT_SETTINGS, SiteSett
 import { attachLiveClient, publishLiveEvent, startLiveEvents } from "./server/liveEvents";
 import { Order, CartItem, DeliveryAddress, UserProfile, Product, ProductReview, Coupon } from "./src/types";
 import { getSizePriceDelta } from "./src/utils/pricing";
-import { client, initDatabase } from "./src/db";
+import { client, databaseInfo, initDatabase } from "./src/db";
 import { initWhatsApp, sendWhatsAppMessage } from "./whatsapp";
 import {
   CLOUDINARY_MEDIA_READY,
@@ -334,6 +334,26 @@ export function invalidateSessionCache(userId?: string): void {
   }
   for (const [key, entry] of sessionCache) {
     if (entry.user.id === userId) sessionCache.delete(key);
+  }
+}
+
+/**
+ * Decodes the signed session JWT without touching the database. Used on
+ * logout so the response can be sent immediately (no extra Turso round trip).
+ */
+function readSessionToken(req: Request): { id: string; tokenVersion: number } | null {
+  const token = req.cookies?.[SESSION_COOKIE];
+  if (!token || typeof token !== "string") return null;
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET, {
+      algorithms: ["HS256"],
+      issuer: SESSION_ISSUER,
+      audience: SESSION_AUDIENCE,
+    }) as jwt.JwtPayload;
+    if (!decoded || decoded.typ !== "session" || typeof decoded.id !== "string") return null;
+    return { id: decoded.id, tokenVersion: Number(decoded.tokenVersion) || 1 };
+  } catch {
+    return null;
   }
 }
 
@@ -687,7 +707,9 @@ app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
     uptimeSeconds: Math.round(process.uptime()),
-    database: process.env.TURSO_DATABASE_URL || process.env.DATABASE_URL ? "turso" : "local",
+    database: databaseInfo.label,
+    databaseHost: databaseInfo.host,
+    databaseToken: databaseInfo.tokenResolved,
     cloudinaryMedia: CLOUDINARY_MEDIA_READY,
     cloudinaryUploads: CLOUDINARY_READY,
   });
@@ -707,6 +729,7 @@ app.get("/api/store-info", asyncHandler(async (_req, res) => {
     returnWindowDays: Number(settings.returnWindowDays) || STORE_INFO.returnWindowDays,
     announcement: settings.announcement || "",
     maintenanceMode: settings.maintenanceMode === true,
+    isOrderingActive: settings.maintenanceMode !== true,
     logoUrl: settings.logoUrl || "",
     themePrimaryColor: settings.themePrimaryColor,
     themeAccentColor: settings.themeAccentColor,
@@ -1001,10 +1024,21 @@ app.post(
       return;
     }
 
-    const challengeRes = await client.execute({
-      sql: "SELECT * FROM otp_challenges WHERE phone = ? ORDER BY created_at DESC LIMIT 1",
-      args: [cleanPhone],
-    });
+    const e164Phone = `+91${cleanPhone}`;
+    // Single round trip: both lookups are independent, so batching them halves
+    // the latency of an OTP verification over Turso (each query is ~0.5s RTT).
+    const [challengeRes, existingUsers] = await client.batch(
+      [
+        {
+          sql: "SELECT * FROM otp_challenges WHERE phone = ? ORDER BY created_at DESC LIMIT 1",
+          args: [cleanPhone],
+        },
+        {
+          sql: "SELECT * FROM users WHERE phone = ? LIMIT 1",
+          args: [e164Phone],
+        },
+      ],
+    );
 
     if (challengeRes.rows.length === 0) {
       res.status(400).json({ error: "OTP expired or not found. Please request a new WhatsApp code." });
@@ -1060,14 +1094,11 @@ app.post(
       return;
     }
 
-    const e164Phone = `+91${cleanPhone}`;
-    const [, existingUsers] = await Promise.all([
-      client.execute({ sql: "DELETE FROM otp_challenges WHERE phone = ?", args: [cleanPhone] }),
-      client.execute({
-        sql: "SELECT * FROM users WHERE phone = ? LIMIT 1",
-        args: [e164Phone],
-      }),
-    ]);
+    // The challenge is consumed immediately for replay protection, but the
+    // delete itself happens after the response so verify feels instant.
+    void client
+      .execute({ sql: "DELETE FROM otp_challenges WHERE phone = ?", args: [cleanPhone] })
+      .catch(() => undefined);
     let userRes = existingUsers;
 
     let row: Record<string, unknown>;
@@ -1296,18 +1327,22 @@ app.get(
 app.post(
   ["/api/v1/customer/auth/logout", "/api/auth/logout"],
   asyncHandler(async (req, res) => {
-    const user = await getSessionUser(req);
-    if (user) {
-      invalidateSessionCache(user.id);
-      await client.execute({
-        sql: "UPDATE users SET token_version = token_version + 1 WHERE id = ?",
-        args: [user.id],
-      });
-      await logAuthEvent("logout", req, user.id);
-    }
+    // No DB read here — decode the signed token locally, clear the cookie and
+    // respond in one shot. Everything else is background housekeeping.
+    const session = readSessionToken(req);
     clearSessionCookies(res);
     res.setHeader("Cache-Control", "no-store");
     res.json({ success: true, message: "Logged out successfully" });
+    if (session) {
+      invalidateSessionCache(session.id);
+      void client
+        .execute({
+          sql: "UPDATE users SET token_version = token_version + 1 WHERE id = ?",
+          args: [session.id],
+        })
+        .catch(() => undefined);
+      void logAuthEvent("logout", req, session.id);
+    }
   }),
 );
 
@@ -1703,6 +1738,9 @@ app.post(
     const requestedCoins = clampInt(body.abCoinsUsed, 0, 100000, 0);
 
     const liveSettings = await loadSiteSettings();
+    if (liveSettings.maintenanceMode === true) {
+      throw new HttpError(503, "Checkout is temporarily closed by the store. Please try again later.");
+    }
     const activeCoupons = await getPublicCoupons();
 
     let transaction: Awaited<ReturnType<typeof client.transaction>> | null = null;

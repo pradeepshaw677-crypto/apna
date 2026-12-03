@@ -12,6 +12,7 @@ interface AIAssistantProps {
   cartItems: CartItem[];
   user: UserProfile | null;
   onSelectProduct: (product: Product) => void;
+  orderingClosed?: boolean;
 }
 
 interface ChatMessage extends AssistantReply {
@@ -33,8 +34,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   cartItems,
   user,
   onSelectProduct,
+  orderingClosed = false,
 }) => {
-  const context = { products, orders, cartItems, user };
+  const context = { products, orders, cartItems, user, orderingClosed };
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     { id: 'welcome', role: 'assistant', ...greeting(context) },
   ]);
@@ -101,7 +103,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       ]);
       setIsTyping(false);
       timerRef.current = null;
-    }, 320);
+    }, 140);
   };
 
   const handleSubmit = (event: FormEvent) => {

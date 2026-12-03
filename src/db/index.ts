@@ -26,8 +26,8 @@ import {
  */
 function pickDatabaseUrl(): string {
   const named =
-    process.env.TURSO_DATABASE_URL ||
     process.env.DATABASE_URL ||
+    process.env.TURSO_DATABASE_URL ||
     process.env.LIBSQL_DATABASE_URL ||
     process.env.TURSO_DB_URL ||
     process.env.TURSO_URL ||
@@ -41,11 +41,11 @@ function pickDatabaseUrl(): string {
 
 function pickAuthToken(): string | undefined {
   const named =
-    process.env.TURSO_AUTH_TOKEN ||
+    process.env.AUTH_TOKEN ||
     process.env.DATABASE_AUTH_TOKEN ||
+    process.env.TURSO_AUTH_TOKEN ||
     process.env.LIBSQL_AUTH_TOKEN ||
-    process.env.TURSO_TOKEN ||
-    process.env.AUTH_TOKEN;
+    process.env.TURSO_TOKEN;
   if (named && named.trim()) return named.trim();
 
   const keys = Object.keys(process.env).filter((key) => /token/i.test(key) && process.env[key]);
@@ -60,16 +60,37 @@ function pickAuthToken(): string | undefined {
 const url = pickDatabaseUrl();
 const authToken = pickAuthToken();
 
+function databaseHost(): string {
+  let host = 'unknown';
+  try {
+    host = new URL(url.replace(/^libsql:\/\//, 'https://')).host;
+  } catch {
+    /* keep unknown */
+  }
+  return host;
+}
+
+/** Non-secret diagnostics for /api/health: never exposes the token. */
+export const databaseInfo = {
+  label: url.startsWith('file:') ? 'local' : 'turso',
+  host: databaseHost(),
+  tokenResolved: Boolean(authToken),
+};
+
 if (url.startsWith('file:')) {
   const message =
     '[db] No Turso URL found in the environment. Using local file:apnabazar.db (data is lost on redeploy).';
   if (process.env.NODE_ENV === 'production') {
-    console.error(`${message} Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN before going live.`);
+    console.error(`${message} Set DATABASE_URL and AUTH_TOKEN before going live.`);
   } else {
     console.warn(message);
   }
 } else if (!authToken) {
-  console.error('[db] Turso URL is set but no auth token was found. Add TURSO_AUTH_TOKEN (or AUTH_TOKEN).');
+  console.error('[db] DATABASE_URL is set but no auth token was found. Add AUTH_TOKEN.');
+} else {
+  // Non-secret diagnostics so a deploy problem is visible in logs: only the
+  // host and whether a token was resolved are printed, never the values.
+  console.log(`[db] Connected to ${databaseInfo.host} (DATABASE_URL + AUTH_TOKEN resolved).`);
 }
 
 export const client = createClient({
