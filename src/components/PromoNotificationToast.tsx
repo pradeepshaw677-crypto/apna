@@ -1,43 +1,99 @@
-import React, { useState, useEffect } from 'react';
-import { Tag, X, Check, Sparkles, ArrowRight, Percent } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { X, Check, Percent } from 'lucide-react';
 import { Coupon } from '../types';
 import { AVAILABLE_COUPONS } from '../data/products';
 import confetti from 'canvas-confetti';
 
+interface PopupSettings {
+  popupEnabled?: boolean;
+  popupCode?: string;
+  popupHeadline?: string;
+  popupSubtext?: string;
+  popupMinOrder?: number;
+  popupBgColor?: string;
+  popupAccentColor?: string;
+  popupTextColor?: string;
+}
+
 interface PromoNotificationToastProps {
   onApplyCoupon: (coupon: Coupon) => void;
   appliedCoupon: Coupon | null;
+  coupons?: Coupon[];
+  settings?: PopupSettings;
 }
 
 export const PromoNotificationToast: React.FC<PromoNotificationToastProps> = ({
   onApplyCoupon,
   appliedCoupon,
+  coupons,
+  settings,
 }) => {
   const [currentCouponIndex, setCurrentCouponIndex] = useState(0);
   const [isVisible, setIsVisible] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
 
-  // Rotate through coupons periodically
+  const enabled = settings?.popupEnabled !== false;
+  const liveCoupons = useMemo(
+    () => (Array.isArray(coupons) && coupons.length > 0 ? coupons : AVAILABLE_COUPONS),
+    [coupons],
+  );
+
+  // Admin-promoted popup takes priority; otherwise rotate the live coupons.
+  const promoItems = useMemo(() => {
+    const code = String(settings?.popupCode || '').trim().toUpperCase();
+    if (code) {
+      const matched = liveCoupons.find((coupon) => coupon.code === code);
+      const percentMatch = String(settings?.popupSubtext || '').match(/(\d+)\s*%/);
+      const discountValue = matched ? matched.discountValue : Number(percentMatch?.[1] || 10);
+      return [
+        {
+          coupon: matched || {
+            code,
+            discountType: 'percentage' as const,
+            discountValue,
+            minOrderValue: Number(settings?.popupMinOrder) || 0,
+            description: String(settings?.popupSubtext || settings?.popupHeadline || 'Special offer'),
+          },
+          headline: String(settings?.popupHeadline || settings?.popupSubtext || 'Special Offer'),
+          subtext: String(settings?.popupSubtext || matched?.description || ''),
+          minOrder: Number(settings?.popupMinOrder ?? matched?.minOrderValue ?? 0),
+        },
+      ];
+    }
+    return liveCoupons.map((coupon) => ({
+      coupon,
+      headline: String(settings?.popupHeadline || 'Special Offer'),
+      subtext: coupon.description,
+      minOrder: coupon.minOrderValue,
+    }));
+  }, [liveCoupons, settings?.popupCode, settings?.popupHeadline, settings?.popupSubtext, settings?.popupMinOrder]);
+
   useEffect(() => {
-    // Delay initial appearance by 2.5 seconds
+    if (!enabled) return;
     const timer = setTimeout(() => {
       if (!isDismissed) setIsVisible(true);
     }, 2500);
-
-    const interval = setInterval(() => {
-      setCurrentCouponIndex((prev) => (prev + 1) % AVAILABLE_COUPONS.length);
-    }, 12000);
-
+    let interval: number | undefined;
+    if (promoItems.length > 1) {
+      interval = window.setInterval(() => {
+        setCurrentCouponIndex((prev) => (prev + 1) % promoItems.length);
+      }, 12000);
+    }
     return () => {
       clearTimeout(timer);
-      clearInterval(interval);
+      if (interval) window.clearInterval(interval);
     };
-  }, [isDismissed]);
+  }, [isDismissed, enabled, promoItems.length]);
 
-  const activeCoupon = AVAILABLE_COUPONS[currentCouponIndex] || AVAILABLE_COUPONS[0];
+  if (!enabled || isDismissed || !isVisible || promoItems.length === 0) return null;
+
+  const active = promoItems[currentCouponIndex % promoItems.length] || promoItems[0];
+  const activeCoupon = active.coupon;
   const isCurrentlyApplied = appliedCoupon?.code === activeCoupon.code;
 
-  if (isDismissed || !isVisible) return null;
+  const bg = settings?.popupBgColor || '#0f172a';
+  const accent = settings?.popupAccentColor || '#fbbf24';
+  const text = settings?.popupTextColor || '#ffffff';
 
   const handleApply = () => {
     onApplyCoupon(activeCoupon);
@@ -46,67 +102,72 @@ export const PromoNotificationToast: React.FC<PromoNotificationToastProps> = ({
         particleCount: 40,
         spread: 70,
         origin: { y: 0.85 },
-        colors: ['#f59e0b', '#fb923c', '#e11d48', '#8b5cf6']
+        colors: [accent, '#fb923c', '#e11d48', '#8b5cf6'],
       });
     } catch {}
   };
 
   return (
     <div className="fixed bottom-20 sm:bottom-6 left-3 right-3 sm:left-6 sm:right-auto z-40 max-w-sm w-auto sm:w-full mx-auto sm:mx-0 animate-slideUp">
-      <div className="bg-slate-950/95 backdrop-blur-md text-white p-3.5 rounded-2xl shadow-2xl border border-amber-500/40 flex items-center gap-3 relative overflow-hidden group">
-        
-        {/* Amber Glow Accent */}
-        <div className="absolute top-0 right-0 w-24 h-24 bg-amber-500/15 rounded-full blur-xl pointer-events-none" />
+      <div
+        className="p-3.5 rounded-2xl shadow-2xl flex items-center gap-3 relative overflow-hidden group border"
+        style={{ backgroundColor: bg, color: text, borderColor: `${accent}66` }}
+      >
+        <div className="absolute top-0 right-0 w-24 h-24 rounded-full blur-xl pointer-events-none" style={{ backgroundColor: `${accent}26` }} />
 
-        {/* Promo Icon */}
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-400 via-orange-500 to-rose-500 text-slate-950 flex items-center justify-center shrink-0 shadow-md shadow-amber-500/20 font-black">
+        <div
+          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-md font-black"
+          style={{ background: `linear-gradient(135deg, ${accent}, #f97316)`, color: bg }}
+        >
           <Percent className="w-5 h-5 stroke-[2.5]" />
         </div>
 
-        {/* Promo Message */}
         <div className="flex-1 min-w-0 pr-6">
           <div className="flex items-center gap-1.5">
-            <span className="font-mono text-xs font-black text-amber-300 bg-amber-400/20 px-2 py-0.5 rounded border border-amber-400/30">
+            <span
+              className="font-mono text-xs font-black px-2 py-0.5 rounded border"
+              style={{ color: accent, backgroundColor: `${accent}1f`, borderColor: `${accent}4d` }}
+            >
               {activeCoupon.code}
             </span>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-              Special Offer
+            <span className="text-[10px] font-bold uppercase tracking-wider opacity-60">
+              {active.headline || 'Special Offer'}
             </span>
           </div>
-          <p className="text-xs font-bold text-slate-100 truncate mt-1">
-            {activeCoupon.description}
+          <p className="text-xs font-bold truncate mt-1" style={{ color: text }}>
+            {active.subtext || active.headline}
           </p>
-          <p className="text-[10px] text-slate-400">
-            Min order: ₹{activeCoupon.minOrderValue}
-          </p>
+          <p className="text-[10px] opacity-60">Min order: ₹{active.minOrder || 0}</p>
         </div>
 
-        {/* Apply CTA Button */}
         <div>
           {isCurrentlyApplied ? (
-            <span className="inline-flex items-center gap-1 text-[11px] font-black text-amber-300 bg-amber-950/60 px-2.5 py-1.5 rounded-xl border border-amber-500/40">
+            <span
+              className="inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-1.5 rounded-xl border"
+              style={{ color: accent, borderColor: `${accent}66`, backgroundColor: `${accent}14` }}
+            >
               <Check className="w-3.5 h-3.5" />
               <span>Applied</span>
             </span>
           ) : (
             <button
               onClick={handleApply}
-              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:from-amber-500 hover:to-yellow-500 text-slate-950 text-xs font-black shadow-md shadow-amber-400/20 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              className="px-3 py-1.5 rounded-xl text-xs font-black shadow-md active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              style={{ background: accent, color: bg }}
             >
               Apply
             </button>
           )}
         </div>
 
-        {/* Dismiss Button */}
         <button
           onClick={() => setIsDismissed(true)}
-          className="absolute top-2 right-2 text-slate-400 hover:text-white p-1 rounded-full cursor-pointer transition-colors"
+          className="absolute top-2 right-2 p-1 rounded-full cursor-pointer transition-colors hover:bg-white/10"
+          style={{ color: text }}
           title="Dismiss notification"
         >
           <X className="w-3.5 h-3.5" />
         </button>
-
       </div>
     </div>
   );

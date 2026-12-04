@@ -199,7 +199,10 @@ async function getPublicSiteContent(): Promise<Record<string, unknown>> {
   for (const kind of CONTENT_KINDS) {
     if (kind === "coupons") continue;
     const rows = await getContentRows(kind, true);
-    content[kind] = initialized && rows.length > 0 ? rows : DEFAULT_CONTENT[kind];
+    // Looks & dynamic sections are fully user-managed: once the CMS is
+    // initialised an empty list means "deleted by admin", not "use defaults".
+    const useStored = initialized && (rows.length > 0 || kind === "looks" || kind === "sections");
+    content[kind] = useStored ? rows : DEFAULT_CONTENT[kind];
   }
   content.coupons = await getPublicCoupons();
   content.settings = await loadSiteSettings();
@@ -619,6 +622,12 @@ function buildTrackingSteps(status: string, createdAt: number) {
   return steps;
 }
 
+// Orders are always read together with their (single) return record so the
+// customer app can show the return OTP, status and window without extra calls.
+const ORDER_SELECT = `SELECT o.*, r.id AS return_id, r.otp AS return_otp, r.status AS return_status,
+  r.reason AS return_reason, r.comments AS return_comments, r.created_at AS return_created_at
+  FROM orders o LEFT JOIN returns r ON r.order_id = o.id`;
+
 function mapOrderRow(row: Record<string, unknown>): Order {
   const items = parseDataArray<CartItem[]>(row.items_json, []);
   const address = parseDataArray<DeliveryAddress>(row.address_json, {
@@ -648,7 +657,16 @@ function mapOrderRow(row: Record<string, unknown>): Order {
   // Delivery OTP sirf 5 din tak valid rehta hai. Uske baad customer ko dikhana band.
   const DELIVERY_OTP_TTL_MS = 5 * 24 * 60 * 60 * 1000;
   const otpExpired = Date.now() - createdAt > DELIVERY_OTP_TTL_MS;
-  const otpInactive = ["cancelled", "returned"].includes(status) || otpExpired;
+  const otpInactive = ["cancelled", "returned", "delivered"].includes(status) || otpExpired;
+  // 5-day return countdown starts when the parcel is actually delivered
+  // (delivery OTP verified or admin marked delivered). Legacy rows fall back
+  // to the order date so old orders still expire correctly.
+  const deliveredAt = Number(row.delivered_at) || (status === "delivered" ? createdAt : 0);
+  const returnEligibleUntil = deliveredAt
+    ? deliveredAt + STORE_INFO.returnWindowDays * 24 * 60 * 60 * 1000
+    : 0;
+  const returnStatus = row.return_status ? String(row.return_status) : "";
+  const returnActive = Boolean(row.return_id) && !["rejected", "completed"].includes(returnStatus);
 
   return {
     id: String(row.id),
@@ -675,12 +693,23 @@ function mapOrderRow(row: Record<string, unknown>): Order {
     userId: String(row.customer_id),
     abCoinsUsed: Number(row.ab_coins_used) || 0,
     coinsDiscount: Number(row.coins_discount) || 0,
+    deliveredAt: deliveredAt || undefined,
+    returnEligibleUntil: returnEligibleUntil || undefined,
+    returnEligible: Boolean(deliveredAt) && Date.now() <= returnEligibleUntil,
+    returnRequested: Boolean(row.return_id),
+    returnStatus: (returnStatus || "not_requested") as Order["returnStatus"],
+    returnOtp: returnActive ? String(row.return_otp || "") || undefined : undefined,
+    returnReason: row.return_reason ? String(row.return_reason) : undefined,
+    returnComments: row.return_comments ? String(row.return_comments) : undefined,
+    returnRequestedAt: Number(row.return_created_at) || undefined,
   };
 }
 
 async function loadOrderForUser(orderId: string, userId: string, isAdmin: boolean) {
   const result = await client.execute({
-    sql: isAdmin ? "SELECT * FROM orders WHERE id = ? LIMIT 1" : "SELECT * FROM orders WHERE id = ? AND customer_id = ? LIMIT 1",
+    sql: isAdmin
+      ? `${ORDER_SELECT} WHERE o.id = ? LIMIT 1`
+      : `${ORDER_SELECT} WHERE o.id = ? AND o.customer_id = ? LIMIT 1`,
     args: isAdmin ? [orderId] : [orderId, userId],
   });
   return result.rows.length > 0 ? mapOrderRow(result.rows[0] as unknown as Record<string, unknown>) : null;
@@ -1687,7 +1716,7 @@ app.get(
   asyncHandler(async (req, res) => {
     const user = authed(req);
     const result = await client.execute({
-      sql: "SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC LIMIT 50",
+      sql: `${ORDER_SELECT} WHERE o.customer_id = ? ORDER BY o.created_at DESC LIMIT 50`,
       args: [user.id],
     });
     res.json(result.rows.map((row) => mapOrderRow(row as unknown as Record<string, unknown>)));
@@ -2043,7 +2072,8 @@ app.post(
     if (order.orderStatus !== "delivered") {
       throw new HttpError(409, "Only delivered orders can be returned.");
     }
-    if (Date.now() - order.createdAt > STORE_INFO.returnWindowDays * 24 * 60 * 60 * 1000) {
+    const windowStart = order.deliveredAt || order.createdAt;
+    if (Date.now() - windowStart > STORE_INFO.returnWindowDays * 24 * 60 * 60 * 1000) {
       throw new HttpError(409, "The 5-day return window for this order has ended.");
     }
 
@@ -2061,8 +2091,8 @@ app.post(
     const transaction = await client.transaction("write");
     try {
       await transaction.execute({
-        sql: "INSERT INTO returns (id, order_id, user_id, reason, comments, otp, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'requested', ?)",
-        args: [randomId("ret"), order.id, user.id, reason, comments, returnOtp, Date.now()],
+        sql: "INSERT INTO returns (id, order_id, user_id, reason, comments, otp, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'requested', ?, ?)",
+        args: [randomId("ret"), order.id, user.id, reason, comments, returnOtp, Date.now(), Date.now()],
       });
       await transaction.execute({
         sql: "UPDATE orders SET status = 'return_pickup_scheduled' WHERE id = ? AND customer_id = ?",
@@ -2823,7 +2853,10 @@ app.patch(
     const existing = await loadOrderForUser(orderId, "", true);
     if (!existing) throw new HttpError(404, "Order not found.");
 
-    await client.execute({ sql: "UPDATE orders SET status = ? WHERE id = ?", args: [status, orderId] });
+    await client.execute({
+      sql: "UPDATE orders SET status = ?, delivered_at = COALESCE(?, delivered_at) WHERE id = ?",
+      args: [status, status === "delivered" ? Date.now() : null, orderId],
+    });
     if (status === "cancelled" && existing.orderStatus !== "cancelled") {
       await restoreOrderStock(existing);
       if (existing.abCoinsUsed && existing.abCoinsUsed > 0 && existing.userId) {

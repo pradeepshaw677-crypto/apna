@@ -54,6 +54,9 @@ import { getSizePriceDelta, formatINR } from './utils/pricing';
 import { Header } from './components/Header';
 import { TopCategoryStrip } from './components/TopCategoryStrip';
 import { HeroBanner } from './components/HeroBanner';
+import { LookbookSection } from './components/LookbookSection';
+import { DynamicSections } from './components/DynamicSections';
+import type { SiteLook, SiteSection } from './data/siteContent';
 
 import { preloadCriticalAssets } from './utils/imagePreloader';
 
@@ -379,12 +382,17 @@ export default function App() {
     if (content) setSiteContent(content);
     if (session?.authenticated && session.user) setCurrentUser(session.user);
     if (Array.isArray(serverOrders) && serverOrders.length > 0) {
+      // Server is the source of truth: replace matching orders so OTP
+      // verification / delivery / return statuses update in real time.
       setOrders((prev) => {
-        const merged = [...prev];
-        serverOrders.forEach((order) => {
-          if (!merged.some((existing) => existing.id === order.id)) merged.push(order);
+        const byId: Record<string, (typeof prev)[number]> = {};
+        prev.forEach((order) => {
+          byId[order.id] = order;
         });
-        return merged;
+        serverOrders.forEach((order) => {
+          byId[order.id] = order;
+        });
+        return Object.values(byId).sort((a, b) => b.createdAt - a.createdAt);
       });
     }
   };
@@ -411,6 +419,30 @@ export default function App() {
     if (settings.themePrimaryColor) root.style.setProperty('--ab-primary', String(settings.themePrimaryColor));
     if (settings.themeAccentColor) root.style.setProperty('--ab-accent', String(settings.themeAccentColor));
     if (settings.themeSurfaceColor) root.style.setProperty('--ab-surface', String(settings.themeSurfaceColor));
+
+    // Admin "Card & Border Styler" — global CSS variables read by .ab-card.
+    const borderColor = String(settings.cardBorderColor || '#e2e8f0');
+    const borderWidth = Math.max(0, Math.min(12, Number(settings.cardBorderWidth) || 0));
+    const radius = Math.max(0, Math.min(48, Number(settings.cardRadius) || 22));
+    const borderStyle = ['solid', 'dashed', 'dotted'].includes(String(settings.cardBorderStyle))
+      ? String(settings.cardBorderStyle)
+      : 'solid';
+    const glowColor = String(settings.cardGlowColor || '#f59e0b');
+    const glowStrength = Math.max(0, Math.min(60, Number(settings.cardGlowStrength) || 0));
+    const hoverLift = Math.max(0, Math.min(24, Number(settings.cardHoverLift) || 0));
+    root.style.setProperty('--ab-card-border-color', borderColor);
+    root.style.setProperty('--ab-card-border-width', `${borderWidth}px`);
+    root.style.setProperty('--ab-card-radius', `${radius}px`);
+    root.style.setProperty('--ab-card-border-style', borderStyle);
+    root.style.setProperty('--ab-card-glow-color', glowColor);
+    root.style.setProperty('--ab-card-hover-lift', `${hoverLift}px`);
+    root.style.setProperty('--ab-card-bg', String(settings.cardBgColor || '#ffffff'));
+    root.style.setProperty('--ab-card-text', String(settings.cardTextColor || '#0f172a'));
+    root.style.setProperty(
+      '--ab-card-shadow',
+      settings.cardBorderStyle === 'glow' && glowStrength > 0 ? `0 0 ${glowStrength}px ${glowColor}` : '0 1px 2px rgba(15, 23, 42, 0.05)',
+    );
+    root.setAttribute('data-ab-card-style', String(settings.cardBorderStyle || 'solid'));
   }, [siteContent]);
 
   // Auto-fill the saved mobile number in the delivery address once the
@@ -496,6 +528,48 @@ export default function App() {
     })).filter((coupon) => Boolean(coupon.code));
   }, [siteContent]);
 
+  const liveLooks = useMemo<SiteLook[]>(() => {
+    const list = siteContent?.looks;
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((item: any) => item && (item.image || item.name))
+      .map((item: any, index: number) => ({
+        ...item,
+        id: String(item.id || `look-${index}`),
+        name: String(item.name || `Look ${index + 1}`),
+        subtitle: String(item.subtitle || ''),
+        image: String(item.image || ''),
+        sequence: String(item.sequence || String(index + 1).padStart(2, '0')),
+        targetProductId: item.targetProductId ? String(item.targetProductId) : undefined,
+        categoryId: item.categoryId ? String(item.categoryId) : undefined,
+        linkedProducts: Array.isArray(item.linkedProducts) ? item.linkedProducts : [],
+      })) as SiteLook[];
+  }, [siteContent]);
+
+  const liveSections = useMemo<SiteSection[]>(() => {
+    const list = siteContent?.sections;
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((item: any) => item && Array.isArray(item.items) && item.items.length > 0)
+      .map((item: any, index: number) => ({
+        ...item,
+        id: String(item.id || `section-${index}`),
+        title: String(item.title || ''),
+        subtitle: String(item.subtitle || ''),
+        placement: item.placement === 'above_banner' ? 'above_banner' : 'below_banner',
+        layout: item.layout === 'row' ? 'row' : 'grid',
+        columns: Math.min(6, Math.max(1, Number(item.columns) || 4)),
+        bgColor: String(item.bgColor || '#ffffff'),
+        bgGradient: String(item.bgGradient || ''),
+        cardBorderColor: String(item.cardBorderColor || '#e2e8f0'),
+        cardRadius: Math.max(0, Number(item.cardRadius) || 18),
+        items: item.items,
+      })) as SiteSection[];
+  }, [siteContent]);
+
+  const lookbookSettings = (siteContent?.settings || {}) as Record<string, any>;
+  const lookbookEnabled = lookbookSettings.lookbookEnabled !== false;
+
   const liveAnnouncement = String((siteContent?.settings as any)?.announcement || '').trim();
 
   // Admin panel se "Ordering closed" toggle. Jab ye active ho to checkout
@@ -510,6 +584,48 @@ export default function App() {
       return;
     }
     setIsCheckoutOpen(true);
+  };
+
+  const handleOpenLook = (look: SiteLook) => {
+    if (look.targetProductId) {
+      const matched = productsList.find((item) => item.id === look.targetProductId) || PRODUCTS.find((item) => item.id === look.targetProductId);
+      if (matched) {
+        openProduct(matched);
+        return;
+      }
+    }
+    const category = look.categoryId;
+    if (category) {
+      setSelectedCategory(category);
+      setCustomMaxPrice(null);
+      productSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    if (look.linkedProducts && look.linkedProducts.length > 0) {
+      setSearchQuery(look.linkedProducts[0].title || '');
+      productSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  const handleOpenDynamicLink = (link: string) => {
+    const value = String(link || '').trim();
+    if (!value) return;
+    if (/^https?:\/\//i.test(value)) {
+      window.open(value, '_blank', 'noopener');
+      return;
+    }
+    const product = productsList.find((item) => item.id === value) || PRODUCTS.find((item) => item.id === value);
+    if (product) {
+      openProduct(product);
+      return;
+    }
+    setSelectedBrand(null);
+    setSelectedVibe(null);
+    setSelectedCategory('all');
+    setSelectedMaterial('all');
+    setCustomMaxPrice(null);
+    setSearchQuery(value);
+    productSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
   // Recover any Cloudinary/CDN image that fails, then show a safe placeholder.
@@ -1347,6 +1463,9 @@ export default function App() {
 
       {activeView === 'home' && (
         <>
+          {/* Admin-managed sections: above hero banner */}
+          <DynamicSections sections={liveSections} placement="above_banner" onOpenLink={handleOpenDynamicLink} />
+
           {/* 1. Hero Banner with Countdown & Spotlight Deals */}
           <HeroBanner
             onSelectCategory={(catId) => {
@@ -1403,6 +1522,20 @@ export default function App() {
             pincode={selectedPincode}
             banners={liveBanners as any}
           />
+
+          {/* Hero Lookbook — admin-managed Looks 01–20 with shoppable products */}
+          {lookbookEnabled && (
+            <LookbookSection
+              looks={liveLooks}
+              title={lookbookSettings.lookbookTitle || 'Shop the Lookbook'}
+              subtitle={lookbookSettings.lookbookSubtitle || 'Model looks with shoppable products — swipe to explore'}
+              onOpenLook={handleOpenLook}
+              onOpenProductLink={handleOpenDynamicLink}
+            />
+          )}
+
+          {/* Admin-managed sections: below hero banner */}
+          <DynamicSections sections={liveSections} placement="below_banner" onOpenLink={handleOpenDynamicLink} />
 
           {/* 2. User Explicit Request: "isme banner ke baad shop by category do" */}
           <div ref={categorySectionRef} id="shop-by-category" className="scroll-mt-16">
@@ -1915,6 +2048,8 @@ export default function App() {
           setAppliedCoupon(c);
         }}
         appliedCoupon={appliedCoupon}
+        coupons={liveCoupons}
+        settings={(siteContent?.settings || {}) as any}
       />
 
       {/* User Request: Cart Added Animation Toast */}

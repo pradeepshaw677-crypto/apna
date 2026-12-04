@@ -33,6 +33,26 @@ interface TrackOrderModalProps {
   onViewInvoice?: (order: Order) => void;
 }
 
+const formatCountdown = (ms: number): string => {
+  if (ms <= 0) return '00:00:00';
+  const totalSeconds = Math.floor(ms / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${days}d ${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`;
+};
+
+const RETURN_STATUS_LABEL: Record<string, string> = {
+  requested: 'Return requested',
+  approved: 'Return approved',
+  pickup_scheduled: 'Pickup scheduled',
+  rejected: 'Return rejected',
+  completed: 'Return completed',
+  not_requested: 'No return',
+};
+
 export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
   isOpen,
   onClose,
@@ -54,6 +74,14 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
   const [isSubmittingReturn, setIsSubmittingReturn] = useState(false);
   const [returnSuccessMsg, setReturnSuccessMsg] = useState<string | null>(null);
   const [returnErrorMessage, setReturnErrorMessage] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Live 1-second tick so the 5-day return countdown updates in real time.
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen]);
 
   useEffect(() => {
     if (activeOrder) {
@@ -124,10 +152,27 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
     }
   };
 
-  // 5-day return eligibility check (within 5 days of creation or delivery)
-  const isWithin5Days = displayedOrder
-    ? Date.now() - (displayedOrder.deliveredAt || displayedOrder.createdAt) <= 5 * 24 * 60 * 60 * 1000
-    : false;
+  // 5-day return eligibility: countdown starts exactly at delivery (120 hours).
+  const returnDeadline = displayedOrder
+    ? Number(displayedOrder.returnEligibleUntil) ||
+      (displayedOrder.deliveredAt ? displayedOrder.deliveredAt + 5 * 24 * 60 * 60 * 1000 : 0)
+    : 0;
+  const returnMsLeft = returnDeadline ? returnDeadline - now : 0;
+  const hasActiveReturn =
+    Boolean(displayedOrder?.returnRequested) &&
+    !['rejected', 'completed'].includes(String(displayedOrder?.returnStatus || ''));
+  const windowClosed =
+    Boolean(displayedOrder) &&
+    displayedOrder?.orderStatus === 'delivered' &&
+    returnDeadline > 0 &&
+    returnMsLeft <= 0;
+  const isWithin5Days =
+    Boolean(displayedOrder) &&
+    displayedOrder?.orderStatus === 'delivered' &&
+    !hasActiveReturn &&
+    returnDeadline > 0 &&
+    returnMsLeft > 0;
+  const returnCountdown = formatCountdown(returnMsLeft);
 
   const trackingSteps = [
     { title: 'Order Placed', statusKey: 'placed', desc: 'COD confirmed at Apna Bazar' },
@@ -278,7 +323,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
               )}
 
               {/* 5-DAY RETURN REQUEST & RETURN OTP SECTION */}
-              {displayedOrder.orderStatus === 'delivered' && (
+              {['delivered', 'return_requested', 'return_pickup_scheduled', 'returned'].includes(displayedOrder.orderStatus) && (
                 <div className="p-4 sm:p-5 rounded-2xl bg-purple-50/70 border-2 border-purple-200 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -287,13 +332,19 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
                         <h4 className="font-black text-sm text-purple-950">
                           5-Day Hassle-Free Return / Exchange
                         </h4>
-                        <p className="text-xs text-purple-700">
-                          {isWithin5Days ? 'Return window open (Within 5 days)' : 'Return window has concluded'}
+                        <p className={`text-xs font-semibold ${isWithin5Days ? 'text-purple-700' : windowClosed ? 'text-rose-600' : 'text-purple-700'}`}>
+                          {isWithin5Days
+                            ? `Return window open — ${returnCountdown} left`
+                            : windowClosed
+                            ? 'Return window closed (5-day window complete)'
+                            : hasActiveReturn
+                            ? RETURN_STATUS_LABEL[String(displayedOrder.returnStatus || 'requested')] || 'Return in progress'
+                            : 'Return window starts after delivery'}
                         </p>
                       </div>
                     </div>
 
-                    {isWithin5Days && !displayedOrder.returnRequested && (
+                    {isWithin5Days && (
                       <button
                         onClick={() => setIsReturnModalOpen(true)}
                         className="px-3.5 py-1.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
@@ -301,7 +352,18 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
                         Request Return
                       </button>
                     )}
+                    {displayedOrder.returnRequested && (
+                      <span className="rounded-full bg-white/80 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-purple-800 border border-purple-300">
+                        {RETURN_STATUS_LABEL[String(displayedOrder.returnStatus || 'requested')] || 'Return in progress'}
+                      </span>
+                    )}
                   </div>
+
+                  {windowClosed && !displayedOrder.returnRequested && (
+                    <p className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs font-bold text-rose-700">
+                      Return window closed — delivery ke 5 din (120 ghante) poor ho gaye. Return option ab available nahi hai.
+                    </p>
+                  )}
 
                   {/* If Return is already requested, show Return OTP! */}
                   {displayedOrder.returnRequested && displayedOrder.returnOtp && (

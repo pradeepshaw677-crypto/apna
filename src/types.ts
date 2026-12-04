@@ -137,10 +137,11 @@ export interface Order {
   coinsDiscount?: number;
   walletRefundAmount?: number;
   returnApprovedAt?: number;
-  returnStatus?: 'not_requested' | 'requested' | 'approved' | 'rejected';
+  returnStatus?: 'not_requested' | 'requested' | 'approved' | 'pickup_scheduled' | 'rejected' | 'completed';
   // 5-Day Return & Live Rider system
   deliveredAt?: number;
   returnEligibleUntil?: number;
+  returnEligible?: boolean;
   returnRequested?: boolean;
   returnOtp?: string; // 6-digit return pickup OTP
   returnReason?: string;

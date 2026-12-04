@@ -86,7 +86,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   return (
     <div
       onClick={() => onSelectProduct(product)}
-      className="bg-white rounded-3xl border border-slate-200/90 shadow-2xs hover:shadow-xl hover:shadow-amber-500/10 hover:border-amber-400 transition-all duration-300 flex flex-col justify-between overflow-hidden cursor-pointer group p-3 sm:p-4 relative"
+      className="ab-card bg-white rounded-3xl border border-slate-200/90 shadow-2xs hover:shadow-xl hover:shadow-amber-500/10 hover:border-amber-400 transition-all duration-300 flex flex-col justify-between overflow-hidden cursor-pointer group p-3 sm:p-4 relative"
     >
       {/* Top Bar: Discount Badge & Actions (Wishlist + Share) */}
       <div className="flex items-center justify-between z-10">
