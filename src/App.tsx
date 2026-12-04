@@ -619,6 +619,15 @@ export default function App() {
       openProduct(product);
       return;
     }
+    if (CATEGORIES.some((category) => category.id === value)) {
+      setSelectedBrand(null);
+      setSelectedVibe(null);
+      setSelectedMaterial('all');
+      setCustomMaxPrice(null);
+      setSelectedCategory(value);
+      productSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
     setSelectedBrand(null);
     setSelectedVibe(null);
     setSelectedCategory('all');
