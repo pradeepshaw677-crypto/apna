@@ -147,6 +147,9 @@ export interface Order {
   returnReason?: string;
   returnComments?: string;
   returnRequestedAt?: number;
+  refundedAmount?: number; // money refunded by the store
+  refundedAt?: number;
+  refundedCoins?: number; // AB Coins credited back after a return
   deliveryRider?: {
     name: string;
     phone: string;

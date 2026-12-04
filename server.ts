@@ -625,7 +625,8 @@ function buildTrackingSteps(status: string, createdAt: number) {
 // Orders are always read together with their (single) return record so the
 // customer app can show the return OTP, status and window without extra calls.
 const ORDER_SELECT = `SELECT o.*, r.id AS return_id, r.otp AS return_otp, r.status AS return_status,
-  r.reason AS return_reason, r.comments AS return_comments, r.created_at AS return_created_at
+  r.reason AS return_reason, r.comments AS return_comments, r.created_at AS return_created_at,
+  r.refund_amount AS return_refund_amount, r.refund_coins AS return_refund_coins
   FROM orders o LEFT JOIN returns r ON r.order_id = o.id`;
 
 function mapOrderRow(row: Record<string, unknown>): Order {
@@ -702,6 +703,9 @@ function mapOrderRow(row: Record<string, unknown>): Order {
     returnReason: row.return_reason ? String(row.return_reason) : undefined,
     returnComments: row.return_comments ? String(row.return_comments) : undefined,
     returnRequestedAt: Number(row.return_created_at) || undefined,
+    refundedAmount: Number(row.refunded_amount) || 0,
+    refundedAt: Number(row.refunded_at) || undefined,
+    refundedCoins: Number(row.return_refund_coins) || 0,
   };
 }
 

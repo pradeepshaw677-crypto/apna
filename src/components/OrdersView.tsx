@@ -14,10 +14,10 @@ import {
   Banknote,
   ArrowRight,
   KeyRound,
-  ShieldCheck
+  ShieldCheck,
+  Wallet
 } from 'lucide-react';
 import { Order, CartItem } from '../types';
-import { AbCoinLogo } from './AbCoinLogo';
 
 interface OrdersViewProps {
   orders?: Order[];
@@ -236,29 +236,48 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                           className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-amber-300 font-black rounded-xl border border-slate-900 text-xs shrink-0 transition-all cursor-pointer shadow-2xs active:scale-95 flex items-center gap-1.5"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Request Return (AB Coins)</span>
+                          <span>Request Return / Refund</span>
                         </button>
                       )}
                     </div>
                   )}
 
-                  {/* Return Approved & AB Coin Credited Banner */}
-                  {(order.orderStatus === 'returned' || order.returnStatus === 'approved') && (
-                    <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-50 to-yellow-100 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  {/* Refund status — real refund recorded by admin after return/cancel */}
+                  {order.refundedAt || order.refundedAmount ? (
+                    <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2.5">
-                        <AbCoinLogo size="sm" />
+                        <Wallet className="w-5 h-5 text-emerald-600 shrink-0" />
                         <div>
-                          <p className="font-black text-amber-950">
-                            Return Confirmed &amp; Approved by Admin
-                          </p>
-                          <p className="text-[11px] text-amber-900 font-semibold">
-                            Full refund of ₹{order.walletRefundAmount || order.totalAmount} credited as {order.walletRefundAmount || order.totalAmount} AB Coins to your wallet!
+                          <p className="font-black text-emerald-950">Refund Processed by Admin</p>
+                          <p className="text-[11px] text-emerald-900 font-semibold">
+                            ₹{(order.refundedAmount || order.totalAmount).toLocaleString('en-IN')} refunded to your original payment / wallet
+                            {order.refundedCoins ? ` along with ${order.refundedCoins} AB Coins credited` : ''}
+                            {order.refundedAt
+                              ? ` on ${new Date(order.refundedAt).toLocaleDateString('en-IN', {
+                                  day: 'numeric',
+                                  month: 'short',
+                                  year: 'numeric',
+                                })}.`
+                              : '.'}
                           </p>
                         </div>
                       </div>
-                      <span className="font-mono font-black text-emerald-800 bg-white px-2.5 py-1 rounded-lg border border-amber-300 text-xs self-start sm:self-auto">
-                        +{order.walletRefundAmount || order.totalAmount} AB Coins
+                      <span className="font-mono font-black text-emerald-800 bg-white px-2.5 py-1 rounded-lg border border-emerald-300 text-xs self-start sm:self-auto">
+                        +₹{(order.refundedAmount || order.totalAmount).toLocaleString('en-IN')}
                       </span>
+                    </div>
+                  ) : isReturned ? (
+                    <div className="p-3 rounded-2xl bg-purple-50 border border-purple-200 text-[11px] font-semibold text-purple-800">
+                      {order.orderStatus === 'returned'
+                        ? 'Return completed. Refund will be reflected here as soon as admin processes it.'
+                        : 'Return request in progress. Refund will be reflected here after admin verifies the pickup.'}
+                    </div>
+                  ) : null}
+
+                  {order.orderStatus === 'cancelled' && !order.refundedAt && !order.refundedAmount && (
+                    <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-[11px] font-semibold text-red-700 flex items-center gap-2">
+                      <XCircle className="w-4 h-4 shrink-0" />
+                      This order was cancelled. If payment was captured, the refund will appear here once admin processes it.
                     </div>
                   )}
 

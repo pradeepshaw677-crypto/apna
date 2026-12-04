@@ -345,8 +345,12 @@ export async function initDatabase(): Promise<void> {
   await ensureColumn('products', 'delivery_days', 'INTEGER DEFAULT 3');
   await ensureColumn('products', 'deal_ends_at', 'INTEGER');
   await ensureColumn('orders', 'delivered_at', 'INTEGER');
+  await ensureColumn('orders', 'refunded_amount', 'REAL DEFAULT 0');
+  await ensureColumn('orders', 'refunded_at', 'INTEGER');
   await ensureColumn('returns', 'verified_at', 'INTEGER');
   await ensureColumn('returns', 'updated_at', 'INTEGER');
+  await ensureColumn('returns', 'refund_amount', 'REAL DEFAULT 0');
+  await ensureColumn('returns', 'refund_coins', 'INTEGER DEFAULT 0');
 
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);`);
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);`);

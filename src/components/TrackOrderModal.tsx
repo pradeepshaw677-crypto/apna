@@ -18,7 +18,8 @@ import {
   Check,
   Navigation,
   UserCheck,
-  ArrowRight
+  ArrowRight,
+  Wallet
 } from 'lucide-react';
 import { Order } from '../types';
 import { api } from '../utils/api';
@@ -393,6 +394,26 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({
                       {returnErrorMessage}
                     </p>
                   )}
+                </div>
+              )}
+
+              {/* Refund details after return completion */}
+              {(displayedOrder.refundedAt || displayedOrder.refundedAmount) && (
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-300 space-y-1">
+                  <p className="flex items-center gap-1.5 text-xs font-black text-emerald-950">
+                    <Wallet className="w-4 h-4 text-emerald-600" /> Refund Processed by Admin
+                  </p>
+                  <p className="text-[11px] font-semibold text-emerald-900">
+                    ₹{(displayedOrder.refundedAmount || displayedOrder.totalAmount).toLocaleString('en-IN')} refunded to your original payment / wallet
+                    {displayedOrder.refundedCoins ? ` + ${displayedOrder.refundedCoins} AB Coins credited` : ''}
+                    {displayedOrder.refundedAt
+                      ? ` on ${new Date(displayedOrder.refundedAt).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}.`
+                      : '.'}
+                  </p>
                 </div>
               )}
 
